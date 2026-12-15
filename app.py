@@ -19,6 +19,7 @@ Arquitectura
 from __future__ import annotations
 
 import base64
+import importlib
 import json
 import math
 import re
@@ -31,6 +32,12 @@ import streamlit.components.v1 as components
 
 import fisica
 import graficas
+
+# Streamlit Cloud puede conservar en memoria la versión anterior de estos módulos
+# después de actualizar el repositorio. Si falta algo de la versión actual, se recargan.
+if not hasattr(fisica, "ANGULOS_MAQUETA") or not hasattr(graficas, "distancia_vs_velocidad"):
+    fisica = importlib.reload(fisica)
+    graficas = importlib.reload(graficas)
 
 RAIZ = Path(__file__).parent
 
