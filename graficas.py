@@ -57,9 +57,9 @@ def _eventos(fig: go.Figure, res: fisica.Resultado):
 
 def serie_temporal(res: fisica.Resultado, var: str) -> go.Figure:
     cfg = {
-        "x": ("Gráfica 1 · Posición x(t)", "x (m)", AZUL, "linear"),
-        "v": ("Gráfica 2 · Velocidad v(t)", "v (m/s)", VERDE, "linear"),
-        "a": ("Gráfica 3 · Aceleración a(t)", "a (m/s²)", ROJO, "hv"),
+        "x": ("Posición vs. tiempo", "x (m)", AZUL, "linear"),
+        "v": ("Velocidad vs. tiempo", "v (m/s)", VERDE, "linear"),
+        "a": ("Aceleración vs. tiempo", "a (m/s²)", ROJO, "hv"),
     }[var]
     y = getattr(res, var)
     fig = go.Figure()
@@ -104,10 +104,12 @@ def distancia_vs_pendiente(p: fisica.Parametros, mus_extra: list[float] | None =
             line=dict(color=PALETA[k % len(PALETA)], width=3 if tipo == "actual" else 2,
                       dash="solid" if tipo == "actual" else "dash"),
             hovertemplate="θ = %{x:.1f}°<br>d_f = %{y:.3f} m<extra>" + nombre + "</extra>"))
-    # Ensayos de la maqueta 3°, 5°, 7°
-    b37 = fisica.barrido(p, "theta_deg", [3, 5, 7])
+    # Ángulos de la maqueta física (3°, 4°, 5°)
+    angs = list(fisica.ANGULOS_MAQUETA)
+    b37 = fisica.barrido(p, "theta_deg", angs)
     txt = [("no se detiene" if not np.isfinite(d) else f"{d:.3f} m".replace(".", ",")) for d in b37["d_f"]]
-    fig.add_trace(go.Scatter(x=[3, 5, 7], y=_recortar(b37["d_f"], techo), mode="markers+text", name="ensayos 3°, 5°, 7°",
+    fig.add_trace(go.Scatter(x=angs, y=_recortar(b37["d_f"], techo), mode="markers+text",
+                             name="ángulos de la maqueta (" + ", ".join(f"{a:g}°" for a in angs) + ")",
                              marker=dict(size=11, color="white", line=dict(color=NAVY, width=2.5)),
                              text=txt, textposition="top center", textfont=dict(size=11, color=NAVY)))
     # Punto actual
@@ -130,69 +132,130 @@ def distancia_vs_pendiente(p: fisica.Parametros, mus_extra: list[float] | None =
         fig.add_vrect(x0=thc, x1=20, fillcolor=ROJO, opacity=0.07, line_width=0)
         fig.add_vline(x=thc, line=dict(color=ROJO, width=1.5, dash="dot"), annotation_text=etiqueta + " · no se detiene",
                       annotation_font=dict(color=ROJO, size=11), annotation_position="top right")
-    modo = "v0 constante" if p.modo == "v0" else f"suelta a {p.s_suelta:.2f} m (v de entrada varía con θ)".replace(".", ",")
+    modo = (f"v₀ = {p.v0:.2f} m/s constante" if p.modo == "v0"
+            else f"soltado a {p.s_suelta:.2f} m: la velocidad de entrada cambia con θ").replace(".", ",")
     fig.update_yaxes(range=[0, techo * 1.02])
-    return _base(fig, f"Gráfica 4 · Distancia de frenado contra pendiente ({modo})", "θ (°)", "d_f (m)", alto=420)
+    return _base(fig, f"Distancia de frenado vs. ángulo ({modo})", "Ángulo θ (°)", "Distancia de frenado d_f (m)", alto=420)
+
+
+def _curvas_angulos(p: fisica.Parametros) -> list[tuple[float, str, dict]]:
+    """Ángulos a dibujar: los de la maqueta y, si es distinto, el actual."""
+    angs = list(fisica.ANGULOS_MAQUETA)
+    if all(abs(a - p.theta_deg) > 1e-9 for a in angs):
+        angs.append(p.theta_deg)
+    out = []
+    for k, a in enumerate(angs):
+        actual = abs(a - p.theta_deg) < 1e-9
+        estilo = dict(color=PALETA[k % len(PALETA)], width=3.4 if actual else 2, dash="solid" if actual else "dash")
+        out.append((a, f"θ = {a:g}°".replace(".", ",") + (" (actual)" if actual else ""), estilo))
+    return out
 
 
 def distancia_vs_friccion(p: fisica.Parametros) -> go.Figure:
+    """d_f contra μef (modelo A) o contra Fb (modelo B) para 3°, 4° y 5°."""
     techo = max(2.5 * p.L_fren, 1.0)
     fig = go.Figure()
+    q = p.copia(modo="v0", v0=_v_entrada(p)) if p.modo == "reposo" else p
     if p.modelo == "A":
-        mus = np.round(np.arange(0.05, 0.9001, 0.005), 4)
-        b = fisica.barrido(p, "mu_ef", mus)
-        fig.add_trace(go.Scatter(x=mus, y=_recortar(b["d_f"], techo), mode="lines", name="d_f(μef)",
-                                 line=dict(color=AZUL, width=3),
-                                 hovertemplate="μef = %{x:.3f}<br>d_f = %{y:.3f} m<extra></extra>"))
-        crit = math.tan(p.theta)
-        fig.add_vrect(x0=0.05, x1=max(crit, 0.05), fillcolor=ROJO, opacity=0.07, line_width=0)
-        fig.add_vline(x=crit, line=dict(color=ROJO, dash="dot", width=1.5),
-                      annotation_text=f"μef = tan θ = {crit:.3f}".replace(".", ","), annotation_font=dict(color=ROJO, size=11))
-        ba = fisica.barrido(p, "mu_ef", [p.mu_ef])
-        xs, xt = p.mu_ef, "μef (coeficiente efectivo)"
-        titulo = "Gráfica 5 · Distancia de frenado contra coeficiente de fricción (modelo A)"
+        var, xs = "mu_ef", np.round(np.arange(0.05, 0.9001, 0.005), 4)
+        xt, hov = "Coeficiente efectivo de fricción μef", "μef = %{x:.3f}"
+        titulo = "Distancia de frenado vs. coeficiente efectivo de fricción"
     else:
-        Fmax = max(4.0, 2.5 * p.Fb)
-        Fs = np.round(np.linspace(0.0, Fmax, 400), 5)
-        b = fisica.barrido(p, "Fb", Fs)
-        fig.add_trace(go.Scatter(x=Fs, y=_recortar(b["d_f"], techo), mode="lines", name="d_f(Fb)",
-                                 line=dict(color=AZUL, width=3),
-                                 hovertemplate="Fb = %{x:.3f} N<br>d_f = %{y:.3f} m<extra></extra>"))
+        var, xs = "Fb", np.round(np.linspace(0.0, max(4.0, 2.5 * p.Fb), 400), 5)
+        xt, hov = "Fuerza resistente constante Fb (N)", "Fb = %{x:.3f} N"
+        titulo = "Distancia de frenado vs. fuerza resistente (modelo avanzado)"
+    for a, nombre, estilo in _curvas_angulos(p):
+        b = fisica.barrido(q.copia(theta_deg=a), var, xs)
+        fig.add_trace(go.Scatter(x=xs, y=_recortar(b["d_f"], techo), mode="lines", name=nombre, line=estilo,
+                                 hovertemplate=hov + "<br>d_f = %{y:.3f} m<extra>" + nombre + "</extra>"))
+    # Umbral para el ángulo actual
+    if p.modelo == "A":
+        crit = math.tan(p.theta)
+        txt = f"μef = tan θ = {crit:.3f}"
+        x_act = p.mu_ef
+    else:
         crit = p.masa * p.g * math.sin(p.theta)
-        fig.add_vrect(x0=0, x1=max(crit, 1e-6), fillcolor=ROJO, opacity=0.07, line_width=0)
-        fig.add_vline(x=crit, line=dict(color=ROJO, dash="dot", width=1.5),
-                      annotation_text=f"Fb = mg sen θ = {crit:.3f} N".replace(".", ","), annotation_font=dict(color=ROJO, size=11))
-        ba = fisica.barrido(p, "Fb", [p.Fb])
-        xs, xt = p.Fb, "Fb (N)"
-        titulo = "Gráfica 5 · Distancia de frenado contra fuerza de frenado (modelo B)"
+        txt = f"Fb = mg sen θ = {crit:.3f} N"
+        x_act = p.Fb
+    fig.add_vrect(x0=float(xs[0]), x1=max(crit, float(xs[0]) + 1e-6), fillcolor=ROJO, opacity=0.07, line_width=0)
+    fig.add_vline(x=crit, line=dict(color=ROJO, dash="dot", width=1.5),
+                  annotation_text=(txt + " · no se detiene").replace(".", ","), annotation_font=dict(color=ROJO, size=11))
+    ba = fisica.barrido(q, var, [x_act])
     if np.isfinite(ba["d_f"][0]) and ba["d_f"][0] <= techo:
-        fig.add_trace(go.Scatter(x=[xs], y=ba["d_f"], mode="markers", name="configuración actual",
+        fig.add_trace(go.Scatter(x=[x_act], y=ba["d_f"], mode="markers", name="configuración actual",
                                  marker=dict(size=14, color=ROJO, symbol="diamond", line=dict(color="white", width=1.5))))
     fig.add_hline(y=p.L_fren, line=dict(color=NARANJA, dash="dash", width=2),
                   annotation_text=f"zona de frenado = {p.L_fren:.2f} m".replace(".", ","),
                   annotation_font=dict(color=NARANJA, size=11), annotation_position="top right")
     fig.update_yaxes(range=[0, techo * 1.02])
-    return _base(fig, titulo, xt, "d_f (m)", alto=420)
+    return _base(fig, titulo, xt, "Distancia de frenado d_f (m)", alto=420)
+
+
+def _v_entrada(p: fisica.Parametros) -> float:
+    """Velocidad al iniciar el frenado del escenario (dada o calculada)."""
+    if p.modo == "v0":
+        return p.v0
+    al = fisica.aceleracion_libre(p)
+    return fisica.velocidad_tras_recorrido(0.0, al, p.s_suelta) if al > 0 else 0.0
+
+
+def distancia_vs_velocidad(p: fisica.Parametros) -> go.Figure:
+    """d_f contra la velocidad al iniciar el frenado, para 3°, 4° y 5°."""
+    techo = max(2.5 * p.L_fren, 1.0)
+    vs = np.round(np.linspace(0.0, 3.0, 301), 4)
+    q = p.copia(modo="v0")
+    fig = go.Figure()
+    for a, nombre, estilo in _curvas_angulos(p):
+        b = fisica.barrido(q.copia(theta_deg=a), "v0", vs)
+        fig.add_trace(go.Scatter(x=vs, y=_recortar(b["d_f"], techo), mode="lines", name=nombre, line=estilo,
+                                 hovertemplate="v₀ = %{x:.2f} m/s<br>d_f = %{y:.3f} m<extra>" + nombre + "</extra>"))
+    v_act = _v_entrada(p)
+    ba = fisica.barrido(q, "v0", [v_act])
+    if np.isfinite(ba["d_f"][0]) and ba["d_f"][0] <= techo:
+        fig.add_trace(go.Scatter(x=[v_act], y=ba["d_f"], mode="markers", name="configuración actual",
+                                 marker=dict(size=14, color=ROJO, symbol="diamond", line=dict(color="white", width=1.5))))
+    fig.add_hline(y=p.L_fren, line=dict(color=NARANJA, dash="dash", width=2),
+                  annotation_text=f"zona de frenado = {p.L_fren:.2f} m".replace(".", ","),
+                  annotation_font=dict(color=NARANJA, size=11), annotation_position="top left")
+    fig.update_yaxes(range=[0, techo * 1.02])
+    if p.modelo == "A":
+        cond = f"μef = {p.mu_ef:.2f}".replace(".", ",")
+    else:
+        cond = f"Fb = {p.Fb:.2f} N, m = {p.masa * 1000:.0f} g".replace(".", ",")
+    return _base(fig, f"Distancia de frenado vs. velocidad inicial ({cond}): d_f = v₀² / (2|a|)",
+                 "Velocidad al iniciar el frenado v₀ (m/s)", "Distancia de frenado d_f (m)", alto=420)
 
 
 def distancia_vs_masa(p: fisica.Parametros, Fb_B: float) -> go.Figure:
-    """Muestra que la masa se cancela en el modelo A pero no en el B."""
-    ms = np.round(np.linspace(0.10, 2.00, 191), 4)
+    """Muestra que la masa se cancela en el modelo A pero no en el B (eje en gramos)."""
+    ms = np.round(np.linspace(0.02, 2.00, 199), 4)
     pa = p.copia(modelo="A")
     pb = p.copia(modelo="B", Fb=Fb_B)
     ba = fisica.barrido(pa, "masa", ms)
     bb = fisica.barrido(pb, "masa", ms)
     techo = max(2.5 * p.L_fren, 1.0)
+    gramos = ms * 1000.0
     fig = go.Figure()
-    fig.add_trace(go.Scatter(x=ms, y=_recortar(ba["d_f"], techo), name=f"Modelo A · μef = {pa.mu_ef:.2f}".replace(".", ","),
-                             line=dict(color=AZUL, width=3)))
-    fig.add_trace(go.Scatter(x=ms, y=_recortar(bb["d_f"], techo), name=f"Modelo B · Fb = {Fb_B:.2f} N".replace(".", ","),
-                             line=dict(color=NARANJA, width=3, dash="dash")))
-    fig.add_vline(x=p.masa, line=dict(color=GRIS, dash="dot"), annotation_text="masa actual",
-                  annotation_font=dict(size=10, color=GRIS))
+    fig.add_trace(go.Scatter(x=gramos, y=_recortar(ba["d_f"], techo),
+                             name=f"Fb = μef·N (μef = {pa.mu_ef:.2f})".replace(".", ","),
+                             line=dict(color=AZUL, width=3),
+                             hovertemplate="m = %{x:.0f} g<br>d_f = %{y:.3f} m<extra></extra>"))
+    fig.add_trace(go.Scatter(x=gramos, y=_recortar(bb["d_f"], techo),
+                             name=f"Fb constante = {Fb_B:.2f} N".replace(".", ","),
+                             line=dict(color=NARANJA, width=3, dash="dash"),
+                             hovertemplate="m = %{x:.0f} g<br>d_f = %{y:.3f} m<extra></extra>"))
+    r = p.g * math.sin(p.theta)
+    if r > 0 and Fb_B > 0 and Fb_B / r <= 2.0:
+        mc = Fb_B / r
+        fig.add_vline(x=mc * 1000, line=dict(color=ROJO, dash="dot", width=1.5),
+                      annotation_text=f"masa crítica Fb/(g sen θ) = {mc * 1000:.0f} g".replace(".", ","),
+                      annotation_font=dict(color=ROJO, size=11), annotation_position="top left")
+    fig.add_vline(x=p.masa * 1000, line=dict(color=GRIS, dash="dot"), annotation_text="masa actual",
+                  annotation_font=dict(size=10, color=GRIS), annotation_position="bottom right")
     fig.add_hline(y=p.L_fren, line=dict(color=NARANJA, dash="dot", width=1))
     fig.update_yaxes(range=[0, techo * 1.02])
-    return _base(fig, "Efecto de la masa: el modelo A no depende de m; el modelo B sí", "m (kg)", "d_f (m)", alto=380)
+    return _base(fig, f"Efecto de la masa a θ = {p.theta_deg:g}°: con Fb = μef·N no influye; con Fb constante sí".replace(".", ","),
+                 "Masa del vehículo m (g)", "Distancia de frenado d_f (m)", alto=400)
 
 
 def barras_escenarios(tabla, columna: str, titulo: str, yt: str) -> go.Figure:

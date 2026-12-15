@@ -39,11 +39,16 @@
   .hud button{background:rgba(255,255,255,.1);color:#fff;border-color:rgba(255,255,255,.18)}
   .hud button:hover{background:rgba(255,255,255,.2)}
   .hud button.on{background:var(--azul);border-color:var(--azul)}
-  #leyenda{bottom:10px;right:10px;font-size:11.5px;padding:8px 10px;display:none}
-  #leyenda .it{display:flex;align-items:center;gap:7px;line-height:1.6}
-  #leyenda .sw{width:22px;height:4px;border-radius:2px}
+  #leyenda{bottom:10px;right:10px;font-size:11.5px;padding:8px 10px;display:none;min-width:238px}
+  #leyenda .tt{font-weight:700;margin:5px 0 2px;color:#cfdcf0;font-size:10.5px;text-transform:uppercase;letter-spacing:.05em}
+  #leyenda .tt:first-child{margin-top:0}
+  #leyenda .it{display:flex;align-items:center;gap:7px;line-height:1.55}
+  #leyenda .it b{margin-left:auto;font-variant-numeric:tabular-nums;padding-left:10px}
+  #leyenda .sw{width:22px;height:4px;border-radius:2px;flex:0 0 22px}
+  #leyenda .sw.doble{height:2px;box-shadow:0 0 0 0 transparent;position:relative}
+  #leyenda .sw.doble::after{content:'»';position:absolute;right:-3px;top:-9px;font-size:14px;color:inherit;line-height:1}
   #leyenda .sw.dash{background-image:linear-gradient(90deg,currentColor 55%,transparent 45%)!important;background-size:7px 4px;background-color:transparent!important}
-  #aviso{position:absolute;left:50%;bottom:12px;transform:translateX(-50%);max-width:70%;background:rgba(214,58,58,.95);color:#fff;font-size:12px;
+  #aviso{position:absolute;left:10px;bottom:10px;max-width:46%;background:rgba(214,58,58,.95);color:#fff;font-size:12px;
          padding:7px 12px;border-radius:8px;display:none;text-align:center;box-shadow:0 3px 10px rgba(0,0,0,.2)}
   #barra{flex:0 0 auto;display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:8px 10px;background:var(--navy);color:#fff}
   #barra button{background:rgba(255,255,255,.08);color:#fff;border-color:rgba(255,255,255,.2)}
@@ -54,7 +59,7 @@
   #vel{background:rgba(255,255,255,.08);color:#fff;border:1px solid rgba(255,255,255,.2);border-radius:7px;padding:5px 6px;font-family:inherit;font-size:12px}
   #vel option{color:#0b2545}
   #graficas{flex:0 0 auto;display:grid;grid-template-columns:repeat(3,1fr);gap:8px;padding:8px;background:#fff;border-radius:0 0 10px 10px;border-top:1px solid var(--borde)}
-  .gwrap{position:relative;border:1px solid var(--borde);border-radius:8px;background:#fbfcfe;height:150px}
+  .gwrap{position:relative;border:1px solid var(--borde);border-radius:8px;background:#fbfcfe;height:180px}
   .gwrap canvas{width:100%;height:100%;display:block;cursor:crosshair}
   #carga{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-size:14px;color:var(--gris)}
   @media (max-width:760px){
@@ -75,14 +80,14 @@
     <div class="hud" id="hudDatos">
       <div id="estado">Preparado</div>
       <div class="fila"><span>Tiempo t</span><span id="vT">0,000 s</span></div>
-      <div class="fila"><span>Posición x (pista)</span><span id="vX">—</span></div>
-      <div class="fila"><span>Recorrido en frenado</span><span id="vD">—</span></div>
+      <div class="fila"><span>Posición x (desde arriba)</span><span id="vX">—</span></div>
+      <div class="fila"><span>Distancia recorrida frenando</span><span id="vD">—</span></div>
       <div class="fila"><span>Velocidad v</span><span id="vV">—</span></div>
       <div class="fila"><span>Aceleración a</span><span id="vA">—</span></div>
       <div class="fila"><span>Fuerza resistente</span><span id="vF">—</span></div>
       <div class="sep"></div>
       <div class="fila"><span>θ · pendiente</span><span id="vTh">—</span></div>
-      <div class="fila"><span>Masa · modelo</span><span id="vM">—</span></div>
+      <div class="fila"><span>Masa · resistencia</span><span id="vM">—</span></div>
     </div>
     <div class="hud" id="hudCam">
       <div class="tit">Cámara</div>
@@ -581,17 +586,22 @@ const COM_LOCAL_Y = 0.04;
 const grupoF = new THREE.Group(); scene.add(grupoF);
 const gCil = new THREE.CylinderGeometry(1, 1, 1, 12); gCil.translate(0, 0.5, 0);
 const gCono = new THREE.ConeGeometry(1, 1, 16); gCono.translate(0, 0.5, 0);
-function flecha(color, discontinua = false, radio = 0.0035) {
+function flecha(color, discontinua = false, radio = 0.0035, op = {}) {
   const g = new THREE.Group();
+  const opacidad = op.opacidad ?? (discontinua ? 0.95 : 1);
   // depthTest = false: las flechas se dibujan siempre por encima (no las tapa la pista)
   const mat = new THREE.MeshStandardMaterial({color, emissive: color, emissiveIntensity: 0.45, roughness: 0.5,
-    transparent: true, opacity: discontinua ? 0.9 : 1, depthTest: false, depthWrite: false});
+    transparent: true, opacity: opacidad, depthTest: false, depthWrite: false});
   if (discontinua) { mat.alphaMap = texGuion.clone(); mat.alphaMap.needsUpdate = true; mat.alphaTest = 0.5; }
   const eje = new THREE.Mesh(gCil, mat); eje.scale.set(radio, 1, radio);
-  const punta = new THREE.Mesh(gCono, new THREE.MeshStandardMaterial({color, emissive: color, emissiveIntensity: 0.45, transparent: true, depthTest: false, depthWrite: false}));
+  const matP = new THREE.MeshStandardMaterial({color, emissive: color, emissiveIntensity: 0.45, transparent: true, opacity: opacidad, depthTest: false, depthWrite: false});
+  const punta = new THREE.Mesh(gCono, matP);
   eje.renderOrder = 20; punta.renderOrder = 21;
   punta.scale.set(radio * 3.2, 0.028, radio * 3.2);
-  g.add(eje, punta); g.userData = {eje, punta, mat, discontinua};
+  g.add(eje, punta);
+  let punta2 = null;
+  if (op.doble) { punta2 = new THREE.Mesh(gCono, matP); punta2.renderOrder = 21; punta2.scale.copy(punta.scale); g.add(punta2); }
+  g.userData = {eje, punta, punta2, mat, discontinua};
   grupoF.add(g);
   return g;
 }
@@ -605,12 +615,19 @@ function ponerFlecha(f, origen, dir, largo) {
   f.userData.eje.scale.y = largo - lp;
   f.userData.punta.position.y = largo - lp;
   f.userData.punta.scale.y = lp;
+  if (f.userData.punta2) { f.userData.punta2.position.y = Math.max(0, largo - 1.75 * lp); f.userData.punta2.scale.y = lp; }
   if (f.userData.discontinua) f.userData.mat.alphaMap.repeat.set(1, Math.max(1, (largo - lp) / 0.018));
 }
-const COL = {peso: '#d63a3a', normal: '#1f6fd1', freno: '#ef7d1a', par: '#8e44ad', perp: '#b07cc6', acel: '#1a9e8f'};
+// Colores (los mismos del panel de resultados de Streamlit):
+//   fuerzas reales → trazo continuo · componentes de mg → mismo rojo, discontinuo, aparte
+//   resultante → morado · aceleración (cinemática, no es fuerza) → verde, delgada y con doble punta
+const COL = {peso: '#c0392b', normal: '#1f6fd1', freno: '#ef7d1a', comp: '#e07a73', neta: '#7d3c98', acel: '#16a085'};
+COL.par = COL.comp; COL.perp = COL.comp; COL.fant = COL.peso;
 const F = {
-  peso: flecha(COL.peso), normal: flecha(COL.normal), freno: flecha(COL.freno, false, 0.004),
-  par: flecha(COL.par, true, 0.0028), perp: flecha(COL.perp, true, 0.0028), acel: flecha(COL.acel, false, 0.0045),
+  peso: flecha(COL.peso, false, 0.0042), normal: flecha(COL.normal, false, 0.0042), freno: flecha(COL.freno, false, 0.0042),
+  fant: flecha(COL.peso, false, 0.0022, {opacidad: 0.35}),
+  par: flecha(COL.comp, true, 0.003), perp: flecha(COL.comp, true, 0.003),
+  neta: flecha(COL.neta, false, 0.0048), acel: flecha(COL.acel, false, 0.0022, {doble: true}),
 };
 
 // ---------------------------------------------------------------------------
@@ -640,13 +657,21 @@ if (D.eventos.x_det !== null && D.eventos.x_det !== undefined) {
 etiqueta('Tope final', '', () => enPista(L - 0.015, 0.075, 0));
 const lblTheta = etiqueta(`θ = ${fmt(D.theta_deg, 1)}° · p = ${fmt(D.pendiente_pct, 2)} %`, 'oscuro',
   () => new THREE.Vector3(BISAGRA_X - R_ARCO - 0.02, BISAGRA_Y + Y_TOP + 0.02, zArco));
-etiqueta(`Soporte · h = ${fmt(L * Math.sin(TH) * 100, 1)} cm`, '', () => {
+etiqueta(`Desnivel Δh = ${fmt(L * Math.sin(TH) * 100, 1)} cm`, '', () => {
   const p = new THREE.Vector3(U_SOPORTE, -0.02, ANCHO / 2 + 0.01); pivote.localToWorld(p); p.y = Math.max(0.03, p.y * 0.55); return p;
 });
 // Etiquetas de fuerzas (texto dinámico)
 const LF = {};
-for (const k of Object.keys(F)) LF[k] = etiqueta('', 'f', () => F[k].userData.tip || F[k].position, () => F[k].visible, 'fuerza');
-for (const k of Object.keys(F)) LF[k].el.style.color = COL[k];
+for (const k of Object.keys(F)) {
+  if (k === 'fant') continue;
+  LF[k] = etiqueta('', 'f', () => F[k].userData.tip || F[k].position, () => F[k].visible, 'fuerza');
+  LF[k].el.style.color = COL[k];
+  LF[k].prio = 10;
+}
+const lblDesc = etiqueta('Descomposición de mg<br><span style="font-weight:500">equivale a mg · no se suma</span>', 'f',
+  () => F.fant.userData.titulo || F.fant.position, () => F.fant.visible, 'fuerza');
+lblDesc.el.style.color = COL.peso; lblDesc.el.style.textAlign = 'center'; lblDesc.prio = 9;
+lblTheta.prio = 5;
 
 // ---------------------------------------------------------------------------
 // Controles de cámara orbital (propios, sin dependencias)
@@ -664,6 +689,7 @@ function presetCam(modo) {
   // distancia para encuadrar un semiancho hw y una semialtura hh
   const tv = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
   const ajuste = (hw, hh) => Math.max(hw / (tv * asp), hh / tv);
+  if (modo === 'lateral' && mostrarF) return {tgt: puntoCarro(0.0, 0.0), r: ajuste(0.40, 0.25), az: 0, el: 0.0};   // diagrama de cuerpo libre ampliado
   if (modo === 'lateral') return {tgt: new THREE.Vector3(c.x, c.y + 0.06, 0), r: ajuste(1.08, 0.42), az: 0, el: 0.03};
   if (modo === 'superior') return {tgt: new THREE.Vector3(c.x, 0.05, -0.02), r: ajuste(1.08, 0.36), az: 0, el: Math.PI / 2 - 0.001};
   if (modo === 'seguir') return {tgt: posCarroMundo(), r: 0.75, az: 0.55, el: 0.42};
@@ -686,6 +712,7 @@ function pasoCamara(now) {
   let k = Math.min(1, (now - camAnim.t0) / camAnim.dur); const e = k < .5 ? 2 * k * k : 1 - Math.pow(-2 * k + 2, 2) / 2;
   const a = camAnim.a, d = camAnim.de;
   if (seguir) a.tgt = posCarroMundo();
+  if (modoCam === 'lateral' && mostrarF) a.tgt = puntoCarro(0.0, 0.0);
   orb.target.lerpVectors(d.tgt, a.tgt, e); orb.r = d.r + (a.r - d.r) * e; orb.az = d.az + (a.az - d.az) * e; orb.el = d.el + (a.el - d.el) * e;
   if (k >= 1) camAnim = null;
 }
@@ -748,9 +775,10 @@ function textoEstado(s, enCurso) {
   if (D.resultado === 'SIN_MOVIMIENTO') return ['Preparado · sin aceleración neta', '#5f6b7a'];
   if (!enCurso && s.t <= 1e-9) return ['Preparado', '#5f6b7a'];
   if (s.fase === 2 && D.resultado === 'FRENADO_INSUFICIENTE') return ['Frenado insuficiente', '#d63a3a'];
-  if (s.fase === 4 && D.resultado === 'EXCEDE_LONGITUD') return ['Excede longitud · detenido por rodadura', '#d63a3a'];
+  if (s.fase === 4 && D.resultado === 'EXCEDE_LONGITUD') return ['Excede longitud · detenido por rodadura', '#c98f00'];
   if (s.fase === 5 && D.resultado === 'FRENADO_INSUFICIENTE') return ['Frenado insuficiente · alcanza el tope', '#d63a3a'];
-  if (s.fase === 5) return ['Excede longitud · alcanza el tope', '#d63a3a'];
+  if (s.fase === 5) return ['Necesita más distancia · alcanza el tope', '#c98f00'];
+  if (s.fase === 3) return ['Necesita más distancia', '#c98f00'];
   return [NOMBRES[s.fase] || '—', COLORES[s.fase] || '#5f6b7a'];
 }
 
@@ -762,46 +790,79 @@ if (!$('vel').value) { $('vel').value = '1'; velocidad = 1; }
 function posCarroMundo() { const p = new THREE.Vector3(carro.position.x, COM_LOCAL_Y + Y_TOP, 0); return pivote.localToWorld(p); }
 
 const dirBaja = new THREE.Vector3(), dirNormal = new THREE.Vector3();
+const ESC_F = 0.15;                 // escala de fuerzas: mg ↦ 0,15 m (la misma para todas)
+const ESC_A = 0.025;                // escala de aceleración: 1 m/s² ↦ 2,5 cm (no es una fuerza)
+const DX_DESC = 0.20;               // la descomposición de mg se dibuja 20 cm pendiente arriba
+let leyendaHTML = '';
+function puntoCarro(dx, dy) {        // punto relativo al centro de masa, en ejes de la pista
+  return pivote.localToWorld(new THREE.Vector3(carro.position.x + dx, COM_LOCAL_Y + Y_TOP + dy, 0));
+}
 function actualizarFuerzas(s, th) {
-  dirBaja.set(Math.cos(th), -Math.sin(th), 0);     // descenso por la pista
+  dirBaja.set(Math.cos(th), -Math.sin(th), 0);     // descenso por la pista (+x)
   dirNormal.set(Math.sin(th), Math.cos(th), 0);     // normal hacia afuera
   const f = D.fuerzas;
-  const k = 0.22 / f.peso;                          // escala: mg ↦ 0,22 m
+  const k = ESC_F / f.peso;
   const com = posCarroMundo();
-  const contacto = pivote.localToWorld(new THREE.Vector3(carro.position.x - 0.02, Y_TOP + 0.006, 0));
-  const tip = (o, d, l) => o.clone().addScaledVector(d.clone().normalize(), l + 0.012);
-  ponerFlecha(F.peso, com, new THREE.Vector3(0, -1, 0), f.peso * k);
-  F.peso.userData.tip = tip(com, new THREE.Vector3(0, -1, 0), f.peso * k);
-  ponerFlecha(F.normal, com, dirNormal, f.normal * k);
-  F.normal.userData.tip = tip(com, dirNormal, f.normal * k).add(new THREE.Vector3(0, 0.02, 0));
-  ponerFlecha(F.par, com, dirBaja, f.par * k);
-  F.par.userData.tip = tip(com, dirBaja, f.par * k).add(new THREE.Vector3(0.02, 0.02, 0));
-  const dPerp = dirNormal.clone().negate();
-  ponerFlecha(F.perp, com.clone().add(new THREE.Vector3(0, 0, 0.012)), dPerp, f.perp * k);
-  F.perp.userData.tip = tip(com, dPerp, f.perp * k).add(new THREE.Vector3(0.07, -0.01, 0));
-  // Fuerza resistente: se opone al movimiento (o al deslizamiento inminente en reposo)
-  const Fr = s.F;
-  const dirF = dirBaja.clone().negate();
-  ponerFlecha(F.freno, contacto, dirF, Fr * k);
-  F.freno.userData.tip = tip(contacto, dirF, Fr * k).add(new THREE.Vector3(0, 0.01, 0));
-  // Aceleración (cinemática, no es una fuerza): dibujada sobre el carrito
-  const pA = com.clone().addScaledVector(dirNormal, 0.085);
-  const la = Math.min(Math.abs(s.a) * 0.06, 0.35);
-  const dA = s.a >= 0 ? dirBaja.clone() : dirBaja.clone().negate();
-  ponerFlecha(F.acel, pA, dA, la);
-  F.acel.userData.tip = tip(pA, dA, la).add(new THREE.Vector3(0, 0.012, 0));
-  if (s.a === 0) F.acel.visible = false;
+  const abajo = new THREE.Vector3(0, -1, 0);
+  const tip = (o, d, l) => o.clone().addScaledVector(d.clone().normalize(), l + 0.014);
+  const pon = (clave, o, d, largo, ajuste) => {
+    ponerFlecha(F[clave], o, d, largo);
+    F[clave].userData.tip = tip(o, d, largo).add(ajuste || new THREE.Vector3());
+  };
+  // 1) Fuerzas reales sobre la partícula (todas aplicadas en el centro de masa)
+  pon('peso', com, abajo, f.peso * k, new THREE.Vector3(0, -0.012, 0));
+  pon('normal', com, dirNormal, f.normal * k);
+  const Fr = s.F;                                   // resistente de la muestra actual (patín, estática o nula)
+  const dirF = dirBaja.clone().negate();            // se opone al movimiento (o al deslizamiento inminente)
+  pon('freno', com, dirF, Fr * k, new THREE.Vector3(-0.012, 0.004, 0));
+  // 2) Descomposición de mg, dibujada aparte (pendiente arriba) para no sumarla a mg
+  const o2 = puntoCarro(-DX_DESC, 0);
+  ponerFlecha(F.fant, o2, abajo, f.peso * k);
+  pon('par', o2, dirBaja, f.par * k, new THREE.Vector3(0.02, 0.012, 0));
+  pon('perp', o2, dirNormal.clone().negate(), f.perp * k, new THREE.Vector3(-0.05, -0.012, 0));
+  F.fant.userData.titulo = puntoCarro(-DX_DESC, 0.07);
+  // 3) Resultante paralela a la pista: ΣF∥ = mg sen θ − Fb = m·a (por encima del vehículo)
+  //    Se dibuja delante de la línea de N (entre x+5 cm y x+5 cm+largo) para que no la cruce.
+  const Fn = D.masa * s.a;
+  const enLinea = (clave, dy, valor, largo) => {
+    const x0 = valor >= 0 ? 0.05 : 0.05 + largo;
+    pon(clave, puntoCarro(x0, dy), valor >= 0 ? dirBaja : dirBaja.clone().negate(), largo, new THREE.Vector3(0, 0.01, 0));
+    if (F[clave].visible) F[clave].userData.tip = puntoCarro(0.05 + largo / 2, dy + 0.022);
+  };
+  enLinea('neta', 0.10, Fn, Math.abs(Fn) * k);
+  // 4) Aceleración (cinemática, no es fuerza): más arriba, delgada y con doble punta
+  enLinea('acel', 0.17, s.a, Math.min(Math.abs(s.a) * ESC_A, 0.3));
 
   let nombreF = 'F<sub>b</sub> (patín)';
-  if (s.fase === 1 || s.fase === 3) nombreF = 'F<sub>r</sub> (rodadura)';
+  if (s.fase === 1 || s.fase === 3) nombreF = 'F<sub>r</sub> (sin patín)';
   if (s.fase === 4 || s.fase === 0) nombreF = 'f<sub>s</sub> (estática)';
   LF.peso.el.innerHTML = `mg = ${fmt(f.peso, 2)} N`;
   LF.normal.el.innerHTML = `N = ${fmt(f.normal, 2)} N`;
-  LF.par.el.innerHTML = `mg·sen θ = ${fmt(f.par, 3)} N`;
-  LF.perp.el.innerHTML = `mg·cos θ = ${fmt(f.perp, 2)} N`;
   LF.freno.el.innerHTML = `${nombreF} = ${fmt(Fr, 3)} N`;
+  LF.par.el.innerHTML = `mg sen θ = ${fmt(f.par, 3)} N`;
+  LF.perp.el.innerHTML = `mg cos θ = ${fmt(f.perp, 2)} N`;
+  LF.neta.el.innerHTML = `ΣF<sub>∥</sub> = m·a = ${fmt(Fn, 3)} N`;
   LF.acel.el.innerHTML = `a = ${fmt(s.a, 2)} m/s²`;
   grupoF.visible = mostrarF;
+
+  if (mostrarF) {
+    const fila = (sw, nombre, valor) => `<div class="it">${sw}<span>${nombre}</span><b>${valor}</b></div>`;
+    const sol = c => `<span class="sw" style="background:${c}"></span>`;
+    const dash = c => `<span class="sw dash" style="color:${c}"></span>`;
+    const html =
+      `<div class="tt">Fuerzas sobre el vehículo</div>` +
+      fila(sol(COL.peso), 'Peso mg', fmt(f.peso, 3) + ' N') +
+      fila(sol(COL.normal), 'Normal N', fmt(f.normal, 3) + ' N') +
+      fila(sol(COL.freno), 'Resistente ' + nombreF.replace(/ \(.*\)/, ''), fmt(Fr, 3) + ' N') +
+      `<div class="tt">Componentes de mg (no se suman)</div>` +
+      fila(dash(COL.comp), 'mg sen θ (paralela)', fmt(f.par, 3) + ' N') +
+      fila(dash(COL.comp), 'mg cos θ (perpendicular)', fmt(f.perp, 3) + ' N') +
+      `<div class="tt">Resultado</div>` +
+      fila(sol(COL.neta), 'ΣF<sub>∥</sub> = mg sen θ − F', fmt(Fn, 3) + ' N') +
+      fila(`<span class="sw doble" style="background:${COL.acel};color:${COL.acel}"></span>`, 'a = ΣF<sub>∥</sub>/m (no es fuerza)', fmt(s.a, 2) + ' m/s²') +
+      `<div style="color:#b9cde6;margin-top:4px;font-size:10.5px">Escalas: mg ↦ ${fmt(ESC_F * 100, 0)} cm · 1 m/s² ↦ ${fmt(ESC_A * 100, 1)} cm</div>`;
+    if (html !== leyendaHTML) { leyendaHTML = html; $('leyenda').innerHTML = html; }
+  }
 }
 
 function actualizar(t) {
@@ -836,9 +897,9 @@ function actualizar(t) {
 // ---------------------------------------------------------------------------
 let cursorGraf = null;
 const GRAF = [
-  {id: 'gX', clave: 'x', tit: 'Posición x(t)', uni: 'm', col: '#1f6fd1'},
-  {id: 'gV', clave: 'v', tit: 'Velocidad v(t)', uni: 'm/s', col: '#2e9d5b'},
-  {id: 'gA', clave: 'a', tit: 'Aceleración a(t)', uni: 'm/s²', col: '#d63a3a', escalon: true},
+  {id: 'gX', clave: 'x', tit: 'Posición vs. tiempo · x', uni: 'm', col: '#1f6fd1'},
+  {id: 'gV', clave: 'v', tit: 'Velocidad vs. tiempo · v', uni: 'm/s', col: '#2e9d5b'},
+  {id: 'gA', clave: 'a', tit: 'Aceleración vs. tiempo · a', uni: 'm/s²', col: '#16a085', escalon: true},
 ];
 function bonito(min, max, n = 4) {
   const r = max - min || 1; const paso0 = r / n; const mag = Math.pow(10, Math.floor(Math.log10(paso0)));
@@ -875,7 +936,7 @@ function dibujarGraf(g) {
   const ev = D.eventos;
   const linea = (t, col, txt, fila) => { if (t === null || t === undefined || !isFinite(t)) return; x.save(); x.setLineDash([4, 3]); x.strokeStyle = col; x.beginPath(); x.moveTo(X(t), mt); x.lineTo(X(t), mt + ph); x.stroke(); x.restore();
     x.fillStyle = col; x.font = '600 9.5px Segoe UI'; x.textAlign = 'left'; x.fillText(txt, Math.min(X(t) + 3, ml + pw - 56), mt + 9 + 11 * fila); };
-  linea(ev.t_ini_fren, '#ef7d1a', 'inicio freno', 0);
+  linea(ev.t_ini_fren, '#ef7d1a', 'inicio del frenado', 0);
   linea(ev.t_det, '#d63a3a', 'detención', 1);
   linea(ev.t_tope, '#d63a3a', 'tope', 1);
   // Curva
@@ -923,33 +984,22 @@ function pintarBotones() {
   $('bFuerzas').classList.toggle('on', mostrarF);
   $('bEtiq').classList.toggle('on', mostrarEtiq);
   $('leyenda').style.display = mostrarF ? 'block' : 'none';
+  if (D.resultado !== 'DETENIDO') $('aviso').style.display = mostrarF ? 'none' : 'block';   // el estado sigue en el panel superior
 }
-$('bFuerzas').onclick = () => { mostrarF = !mostrarF; guardar('fuerzas', mostrarF); pintarBotones(); actualizar(tSim); };
+$('bFuerzas').onclick = () => { mostrarF = !mostrarF; guardar('fuerzas', mostrarF); pintarBotones(); actualizar(tSim); if (modoCam === 'lateral') irCam('lateral'); };
 $('bEtiq').onclick = () => { mostrarEtiq = !mostrarEtiq; guardar('etiq', mostrarEtiq); pintarBotones(); };
 window.addEventListener('keydown', e => { if (e.code === 'Space' && e.target.tagName !== 'INPUT' && e.target.tagName !== 'SELECT') { e.preventDefault(); $('bPausa').click(); } });
-
-// Leyenda de fuerzas
-$('leyenda').innerHTML = `
-  <div style="font-weight:700;margin-bottom:3px">Fuerzas reales</div>
-  <div class="it"><span class="sw" style="background:${COL.peso}"></span><span>Peso mg</span></div>
-  <div class="it"><span class="sw" style="background:${COL.normal}"></span><span>Normal N</span></div>
-  <div class="it"><span class="sw" style="background:${COL.freno}"></span><span>Resistencia F<sub>b</sub> / F<sub>r</sub> / f<sub>s</sub></span></div>
-  <div style="font-weight:700;margin:4px 0 3px">Componentes de mg (no se suman a mg)</div>
-  <div class="it"><span class="sw dash" style="color:${COL.par}"></span><span>mg·sen θ (paralela)</span></div>
-  <div class="it"><span class="sw dash" style="color:${COL.perp}"></span><span>mg·cos θ (perpendicular)</span></div>
-  <div style="font-weight:700;margin:4px 0 3px">Cinemática</div>
-  <div class="it"><span class="sw" style="background:${COL.acel}"></span><span>Aceleración a (no es fuerza)</span></div>
-  <div style="color:#b9cde6;margin-top:3px;font-size:10.5px">Escala: mg ↦ 22 cm</div>`;
 
 // Aviso de resultado
 if (D.resultado !== 'DETENIDO') {
   const av = $('aviso'); av.style.display = 'block'; av.textContent = D.mensaje;
   if (D.resultado === 'SIN_MOVIMIENTO') av.style.background = 'rgba(95,107,122,.95)';
+  if (D.resultado === 'EXCEDE_LONGITUD') { av.style.background = 'rgba(242,183,5,.97)'; av.style.color = '#0b2545'; }
 }
 
 // Datos fijos del HUD
 $('vTh').textContent = `${fmt(D.theta_deg, 1)}° · ${fmt(D.pendiente_pct, 2)} %`;
-$('vM').textContent = `${fmt(D.masa, 2)} kg · ${D.modelo}`;
+$('vM').textContent = `${fmt(D.masa * 1000, 0)} g · ${D.modelo === 'A' ? 'μef·N' : 'F_b cte'}`;
 
 // ---------------------------------------------------------------------------
 // Redimensionamiento y bucle principal
@@ -979,14 +1029,36 @@ const autoplay = leerS('play', false) || D.autoplay;
 
 function proyectarEtiquetas() {
   const w = lienzo.clientWidth, h = lienzo.clientHeight;
-  for (const e of etiquetas) {
+  const base = $('vista').getBoundingClientRect();
+  // Zonas ocupadas: paneles del HUD visibles (las etiquetas no deben quedar debajo de ellos)
+  const ocupados = [];
+  for (const id of ['hudDatos', 'hudCam', 'leyenda', 'aviso']) {
+    const el = $(id); if (!el || el.offsetParent === null || getComputedStyle(el).display === 'none') continue;
+    const r = el.getBoundingClientRect(); ocupados.push({x: r.left - base.left, y: r.top - base.top, w: r.width, h: r.height});
+  }
+  const choca = r => ocupados.some(o => r.x < o.x + o.w + 2 && r.x + r.w + 2 > o.x && r.y < o.y + o.h + 2 && r.y + r.h + 2 > o.y);
+  // Prioridad: fuerzas primero; las demás etiquetas se ocultan si chocan
+  const orden = etiquetas.slice().sort((a, b) => (b.prio || 0) - (a.prio || 0));
+  for (const e of orden) {
     const vis = (e.grupo === 'fuerza' ? mostrarF : mostrarEtiq) && e.visFn();
     if (!vis) { e.el.style.display = 'none'; continue; }
     const p = e.posFn(); tmpV.copy(p).project(camera);
     if (tmpV.z > 1 || tmpV.z < -1) { e.el.style.display = 'none'; continue; }
+    const px = (tmpV.x * 0.5 + 0.5) * w, py = (-tmpV.y * 0.5 + 0.5) * h;
     e.el.style.display = 'block';
-    e.el.style.left = ((tmpV.x * 0.5 + 0.5) * w).toFixed(1) + 'px';
-    e.el.style.top = ((-tmpV.y * 0.5 + 0.5) * h).toFixed(1) + 'px';
+    const bw = e.el.offsetWidth, bh = e.el.offsetHeight;
+    const pasos = e.grupo === 'fuerza' ? [0, -1, 1, -2, 2, -3, 3, -4, 4] : [0];
+    let dy = null;
+    for (const k of pasos) {
+      const r = {x: px - bw / 2, y: py - bh + k * (bh + 3), w: bw, h: bh};
+      if (!choca(r)) { dy = k * (bh + 3); ocupados.push(r); break; }
+    }
+    if (dy === null) {
+      if (e.grupo !== 'fuerza') { e.el.style.display = 'none'; continue; }
+      dy = 0; ocupados.push({x: px - bw / 2, y: py - bh, w: bw, h: bh});
+    }
+    e.el.style.left = px.toFixed(1) + 'px';
+    e.el.style.top = (py + dy).toFixed(1) + 'px';
   }
 }
 
@@ -1008,6 +1080,7 @@ function bucle(now) {
   }
   pasoCamara(now);
   if (seguir && !camAnim) { const p = posCarroMundo(); orb.target.lerp(p, 0.15); }
+  if (modoCam === 'lateral' && mostrarF && !camAnim) orb.target.lerp(puntoCarro(0.0, 0.0), 0.2);
   aplicarOrbita();
   renderer.render(scene, camera);
   proyectarEtiquetas();
@@ -1016,7 +1089,7 @@ function bucle(now) {
 }
 requestAnimationFrame(bucle);
 if (autoplay && !inclinando) reproducir();
-window.__sim = {estadoEn, actualizar, get t() { return tSim; }, set t(v) { tSim = v; actualizar(v); }, carro, pivote, THREE, D};
+window.__sim = {estadoEn, actualizar, F, camera, get t() { return tSim; }, set t(v) { tSim = v; actualizar(v); }, carro, pivote, THREE, D};
 </script>
 </body>
 </html>

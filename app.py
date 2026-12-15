@@ -8,15 +8,17 @@ Ejecutar:   streamlit run app.py
 
 Arquitectura
 ------------
-* fisica.py      → modelo matemático (única fuente de verdad).
-* graficas.py    → figuras Plotly.
-* experimental.py→ lectura de CSV y comparación con ensayos.
-* escena3d.html  → maqueta 3D (Three.js). Recibe las muestras t, x, v, a
-                   calculadas en Python y solo las reproduce (interpola).
+* fisica.py      → modelo matemático (única fuente de verdad) y geometría de la maqueta.
+* graficas.py    → figuras Plotly del análisis de variables.
+* escena3d.html  → maqueta 3D (Three.js) con las gráficas x(t), v(t), a(t) sincronizadas.
+                   Recibe las muestras t, x, v, a calculadas en Python y solo las reproduce.
+* experimental.py→ lectura de CSV y comparación con ensayos (se conserva para ampliaciones
+                   futuras y para las pruebas; no se muestra en esta versión de la interfaz).
 """
 
 from __future__ import annotations
 
+import base64
 import json
 import math
 import re
@@ -27,7 +29,6 @@ import pandas as pd
 import streamlit as st
 import streamlit.components.v1 as components
 
-import experimental as exp
 import fisica
 import graficas
 
@@ -43,31 +44,27 @@ st.set_page_config(
 # ---------------------------------------------------------------------------
 # Valores predeterminados de los controles
 # ---------------------------------------------------------------------------
+MODO_REPOSO = "Soltar desde el reposo"
+MODO_V0 = "Iniciar en la zona de frenado"
+MODOS = [MODO_REPOSO, MODO_V0]
+
+S_MIN = 0.05                                                   # m
+S_MAX = round(fisica.L_ACEL - fisica.LARGO_CARRO / 2.0, 2)      # cola del carrito en el extremo superior
+
 DEFAULTS = {
     "theta": 5.0,
-    "modelo": "A · Resistencia proporcional a la normal (μef·N)",
     "mu": 0.30,
-    "nivel_B": "B2 · medio",
-    "B1": 0.60, "B2": 1.00, "B3": 1.50,
-    "Fb_pers": 1.00,
-    "masa": 0.35,
-    "modo": "Velocidad al iniciar el frenado (v₀)",
+    "masa_g": 350,
+    "modo": MODO_V0,
     "v0": 1.00,
     "s_suelta": 0.50,
-    "L_fren": 0.80,
-    "mu_r": 0.0,
-    "t_r": 0.0,
+    "usar_B": False,
+    "Fb": 1.00,
 }
-MODELOS = ["A · Resistencia proporcional a la normal (μef·N)", "B · Fuerza de frenado constante (Fb)"]
-NIVELES = ["B1 · suave", "B2 · medio", "B3 · fuerte", "Personalizado"]
-MODOS = ["Velocidad al iniciar el frenado (v₀)", "Soltar desde el reposo"]
 
 for k, v in DEFAULTS.items():
     st.session_state.setdefault(k, v)
-st.session_state.setdefault("escenarios", [])
 st.session_state.setdefault("nonce", 0)
-st.session_state.setdefault("tabla_exp", exp.tabla_vacia(3))
-st.session_state.setdefault("editor_ver", 0)
 
 
 def poner(clave, valor):
@@ -77,6 +74,22 @@ def poner(clave, valor):
 def restaurar():
     for k, v in DEFAULTS.items():
         st.session_state[k] = v
+    for k in ("w_v0", "w_s"):
+        st.session_state.pop(k, None)
+
+
+def copiar(origen, destino):
+    """Guarda el valor de un control que solo se muestra en uno de los modos.
+
+    Streamlit borra el estado de un control con clave cuando deja de dibujarse;
+    por eso el valor se conserva en una clave aparte (v0 / s_suelta).
+    """
+    st.session_state[destino] = st.session_state[origen]
+
+
+def soltar_arriba():
+    st.session_state.s_suelta = S_MAX
+    st.session_state.w_s = S_MAX
 
 
 def simular_otra_vez():
@@ -98,7 +111,7 @@ def f(v, d=3, unidad=""):
 
 
 # ---------------------------------------------------------------------------
-# Estilos
+# Estilos (mismos colores de la versión anterior)
 # ---------------------------------------------------------------------------
 st.markdown(
     """
@@ -111,7 +124,8 @@ st.markdown(
   [data-testid="stSidebar"] button:hover{border-color:#8db3e2;background:#1b3f72}
   [data-testid="stSidebar"] [data-testid="stExpander"]{background:#0f2e55;border-color:#2c4d7a}
   [data-testid="stSidebar"] input{color:#0b2545!important}
-  [data-testid="stSidebar"] [data-baseweb="select"] *{color:#0b2545}
+  [data-testid="stSidebar"] .stButton button{padding:.25rem .3rem;min-height:2.2rem}
+  [data-testid="stSidebar"] .stButton button p{font-size:.86rem;white-space:nowrap}
   [data-testid="stSidebar"] h3{font-size:.95rem;letter-spacing:.06em;text-transform:uppercase;color:#8db3e2!important;margin:.6rem 0 .2rem}
   .encabezado{background:linear-gradient(110deg,#0b2545 0%,#13315c 60%,#1f6fd1 130%);color:#fff;padding:16px 22px;border-radius:12px;margin-bottom:12px}
   .encabezado .sup{font-size:.72rem;letter-spacing:.22em;color:#8db3e2;text-transform:uppercase;font-weight:600}
@@ -119,126 +133,117 @@ st.markdown(
   .encabezado .sub{font-size:.88rem;color:#cfdcf0}
   .tarjetas{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
   .tarjeta{background:#fff;border:1px solid #d6dfeb;border-top:3px solid #1f6fd1;border-radius:9px;padding:8px 11px;min-width:0}
-  .tarjeta .et{font-size:.72rem;color:#5f6b7a;text-transform:uppercase;letter-spacing:.04em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .tarjeta.ancha{grid-column:1 / -1}
+  .tarjeta .et{font-size:.7rem;color:#5f6b7a;text-transform:uppercase;letter-spacing:.03em;line-height:1.25;min-height:1.8em}
   .tarjeta .va{font-size:1.18rem;font-weight:700;color:#0b2545;font-variant-numeric:tabular-nums;white-space:nowrap}
   .tarjeta .no{font-size:.7rem;color:#5f6b7a}
-  .tarjeta.n{border-top-color:#ef7d1a}.tarjeta.v{border-top-color:#2e9d5b}.tarjeta.r{border-top-color:#d63a3a}.tarjeta.g{border-top-color:#9aa5b4}
   .estado{border-radius:11px;padding:12px 14px;color:#fff;margin-bottom:9px}
   .estado .t1{font-size:.7rem;letter-spacing:.12em;text-transform:uppercase;opacity:.85}
   .estado .t2{font-size:1.15rem;font-weight:800;margin:.1rem 0}
   .estado .t3{font-size:.82rem;opacity:.95;line-height:1.35}
   .nota{font-size:.78rem;color:#5f6b7a}
+  .posicion{font-size:.78rem;color:#13315c;background:#e6edf6;border-radius:8px;padding:7px 10px;margin-top:8px;line-height:1.4}
   .subt{font-size:.78rem;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:#13315c;margin:10px 0 6px}
-  div[data-testid="stTabs"] button p{font-weight:600}
+  div[data-testid="stTabs"] button p{font-weight:600;font-size:.98rem}
 </style>
 """,
     unsafe_allow_html=True,
 )
 
 # ---------------------------------------------------------------------------
-# A. PANEL LATERAL — CONTROLES
+# A. PANEL LATERAL — CUATRO SECCIONES DE CONTROL
 # ---------------------------------------------------------------------------
 sb = st.sidebar
 sb.markdown("## ⚙️ Controles del experimento")
 
-# --- Ángulo -----------------------------------------------------------------
-sb.markdown("### 1 · Inclinación")
-sb.slider("Ángulo θ (°)", 0.0, 20.0, step=0.5, key="theta", format="%.1f",
-          help="0° a 20° con resolución de 0,5°. La pista 3D gira alrededor de la bisagra.")
-c1, c2, c3 = sb.columns(3)
-c1.button("3°", on_click=poner, args=("theta", 3.0), width="stretch", help="Ensayo A1 de la maqueta")
-c2.button("5°", on_click=poner, args=("theta", 5.0), width="stretch", help="Ensayo A2 de la maqueta")
-c3.button("7°", on_click=poner, args=("theta", 7.0), width="stretch", help="Ensayo A3 de la maqueta")
-theta = st.session_state.theta
+# --- 1. Inclinación ---------------------------------------------------------
+sb.markdown("### 1 · Inclinación de la carretera")
+sb.slider("Ángulo θ (°)", 0.0, 20.0, step=0.5, key="theta", format="%.1f")
+cols = sb.columns(len(fisica.ANGULOS_MAQUETA))
+for c, ang in zip(cols, fisica.ANGULOS_MAQUETA):
+    c.button(f"{ang:g}°", on_click=poner, args=("theta", float(ang)), width="stretch",
+             help="Ángulo de la maqueta física")
+theta = float(st.session_state.theta)
+desnivel_cm = fisica.L_TOTAL * math.sin(math.radians(theta)) * 100
 sb.caption(
-    f"Pendiente p = 100·tan θ = **{f(fisica.pendiente_porcentaje(theta), 2)} %** · "
-    f"altura del soporte h = L·sen θ = **{f(1.80 * math.sin(math.radians(theta)) * 100, 1)} cm**"
-    + ("  ·  ⭐ configuración de la maqueta física" if theta in (3.0, 5.0, 7.0) else "")
+    f"Pendiente p = 100·tan θ = **{f(fisica.pendiente_porcentaje(theta), 2)} %**  \n"
+    f"Desnivel entre extremos Δh = {f(fisica.L_TOTAL, 2)} m · sen θ = **{f(desnivel_cm, 1)} cm**"
+    + ("  \n⭐ Ángulo de la maqueta física" if theta in fisica.ANGULOS_MAQUETA else "")
 )
 
-# --- Modelo de frenado --------------------------------------------------------
-sb.markdown("### 2 · Frenado")
-sb.radio("Modelo de la fuerza de frenado", MODELOS, key="modelo")
-modelo = "A" if st.session_state.modelo.startswith("A") else "B"
-if modelo == "A":
-    sb.slider("Coeficiente efectivo μef", 0.05, 0.90, step=0.01, key="mu", format="%.2f",
-              help="Agrupa la fricción del patín, la rodadura y otras pérdidas (H6).")
-    c1, c2, c3 = sb.columns(3)
-    c1.button("Baja", on_click=poner, args=("mu", 0.15), width="stretch", help="μef = 0,15")
-    c2.button("Media", on_click=poner, args=("mu", 0.30), width="stretch", help="μef = 0,30")
-    c3.button("Alta", on_click=poner, args=("mu", 0.60), width="stretch", help="μef = 0,60")
-    sb.caption("Valores de **simulación**: baja 0,15 · media 0,30 · alta 0,60. No corresponden a un "
-               "material real hasta calibrarlos con la maqueta (ec. 15).")
+# --- Modelo avanzado (se lee antes para decidir qué mostrar) -----------------
+usar_B = bool(st.session_state.usar_B)
+modelo = "B" if usar_B else "A"
+
+# --- 2. Coeficiente efectivo de fricción -------------------------------------
+sb.markdown("### 2 · Coeficiente efectivo de fricción")
+sb.slider("μef", 0.05, 0.90, step=0.01, key="mu", format="%.2f", disabled=usar_B)
+c1, c2, c3 = sb.columns(3)
+c1.button("Baja", on_click=poner, args=("mu", 0.15), width="stretch", help="μef = 0,15", disabled=usar_B)
+c2.button("Media", on_click=poner, args=("mu", 0.30), width="stretch", help="μef = 0,30", disabled=usar_B)
+c3.button("Alta", on_click=poner, args=("mu", 0.60), width="stretch", help="μef = 0,60", disabled=usar_B)
+if usar_B:
+    sb.caption("Desactivado: está activo el **modelo avanzado** (Fb constante).")
 else:
-    sb.radio("Nivel de frenado del patín", NIVELES, key="nivel_B", horizontal=False)
-    with sb.expander("Configurar niveles B1, B2, B3 (por calibrar)"):
-        st.number_input("B1 · suave (N)", 0.0, 20.0, step=0.05, key="B1", format="%.2f")
-        st.number_input("B2 · medio (N)", 0.0, 20.0, step=0.05, key="B2", format="%.2f")
-        st.number_input("B3 · fuerte (N)", 0.0, 20.0, step=0.05, key="B3", format="%.2f")
-        st.caption("Valores provisionales. Se reemplazan por los medidos con el dinamómetro "
-                   "(Fb = μp·Np para cada posición del tornillo).")
-    if st.session_state.nivel_B == "Personalizado":
-        sb.slider("Fuerza de frenado Fb (N)", 0.0, 10.0, step=0.01, key="Fb_pers")
-nivel = st.session_state.nivel_B
-Fb = {"B1 · suave": st.session_state.B1, "B2 · medio": st.session_state.B2,
-      "B3 · fuerte": st.session_state.B3}.get(nivel, st.session_state.Fb_pers)
+    sb.caption("Fb = μef·N. Valores de referencia teóricos (0,15 · 0,30 · 0,60), sin calibrar con la maqueta.")
 
-# --- Masa -----------------------------------------------------------------
-sb.markdown("### 3 · Vehículo")
-sb.slider("Masa del carrito m (kg)", 0.10, 2.00, step=0.01, key="masa", format="%.2f")
-sb.caption(f"Peso mg = **{f(st.session_state.masa * fisica.G, 3)} N**")
+# --- 3. Masa ----------------------------------------------------------------
+sb.markdown("### 3 · Masa del vehículo")
+sb.slider("Masa m (g)", 20, 2000, step=10, key="masa_g")
+masa = st.session_state.masa_g / 1000.0
+sb.caption(f"m = **{f(masa, 3)} kg** · Peso W = m·g = **{f(masa * fisica.G, 3)} N**")
 
-# --- Zona de frenado ----------------------------------------------------------
-sb.markdown("### 4 · Geometría de la pista")
-sb.slider("Longitud de la zona de frenado (m)", 0.40, 1.20, step=0.05, key="L_fren",
-          help="La pista total (1,80 m) y la zona de seguridad (0,20 m) se mantienen; "
-               "la zona de aceleración se ajusta: L_acel = 1,60 − L_fren.")
-L_acel = 1.80 - 0.20 - st.session_state.L_fren
-sb.caption(f"Aceleración **{f(L_acel, 2)} m** · Frenado **{f(st.session_state.L_fren, 2)} m** · Seguridad **0,20 m** · Total **1,80 m**")
-
-# --- Condición inicial --------------------------------------------------------
-sb.markdown("### 5 · Condición inicial")
-sb.radio("Modo", MODOS, key="modo",
-         help="Elija UNA forma de definir la velocidad al iniciar el frenado; así se evitan condiciones contradictorias.")
-modo = "v0" if st.session_state.modo.startswith("Velocidad") else "reposo"
-s_max = round(L_acel - 0.09, 2)
-if modo == "v0":
-    sb.slider("Velocidad al iniciar el frenado v₀ (m/s)", 0.0, 3.0, step=0.01, key="v0", format="%.2f")
-    sb.caption("El carrito aparece en el inicio de la zona de frenado con v₀. (Se ignora la zona de aceleración.)")
+# --- 4. Condición inicial ----------------------------------------------------
+sb.markdown("### 4 · Condiciones iniciales")
+sb.radio("Condición inicial", MODOS, key="modo", label_visibility="collapsed")
+modo = "reposo" if st.session_state.modo == MODO_REPOSO else "v0"
+if modo == "reposo":
+    st.session_state.s_suelta = min(max(float(st.session_state.s_suelta), S_MIN), S_MAX)
+    if "w_s" not in st.session_state:
+        st.session_state.w_s = st.session_state.s_suelta
+    sb.slider("Distancia de liberación antes de la zona de frenado s (m)", S_MIN, S_MAX, step=0.01,
+              key="w_s", format="%.2f", on_change=copiar, args=("w_s", "s_suelta"))
+    sb.button("⤒ Soltar desde la parte superior", on_click=soltar_arriba, width="stretch")
+    s_act = float(st.session_state.s_suelta)
+    a1 = fisica.aceleracion_libre(fisica.Parametros(theta_deg=theta, mu_r=0.0))
+    v_ent = fisica.velocidad_tras_recorrido(0.0, a1, s_act) if a1 > 0 else 0.0
+    sb.caption(f"Se libera en x = **{f(fisica.L_ACEL - s_act, 2)} m** desde el extremo superior.  \n"
+               f"Velocidad calculada al entrar a la zona de frenado: v = √(2·g·sen θ·s) = **{f(v_ent, 3)} m/s**")
 else:
-    if st.session_state.s_suelta > s_max:
-        st.session_state.s_suelta = s_max
-    sb.slider("Posición de suelta: distancia antes de la zona de frenado (m)", 0.05, s_max, step=0.01, key="s_suelta",
-              help="Se suelta desde el reposo; la velocidad de entrada se calcula con la zona de aceleración.")
-    sb.caption("v₀ **no** se introduce: se calcula con v = √(2·a·s) en la zona de aceleración.")
+    if "w_v0" not in st.session_state:
+        st.session_state.w_v0 = st.session_state.v0
+    sb.slider("Velocidad al iniciar el frenado v₀ (m/s)", 0.0, 3.0, step=0.01, key="w_v0", format="%.2f",
+              on_change=copiar, args=("w_v0", "v0"))
+    sb.caption("El vehículo comienza en el inicio de la zona de frenado.")
 
-# --- Avanzado -----------------------------------------------------------------
-with sb.expander("Opciones avanzadas"):
-    st.slider("Rodadura fuera de la zona de frenado μr", 0.0, 0.05, step=0.001, key="mu_r", format="%.3f",
-              help="Solo actúa en la zona de aceleración y en la de seguridad. En la zona de frenado ya está "
-                   "incluida en μef / Fb (H6), así que no se cuenta dos veces. 0 = despreciada.")
-    st.slider("Tiempo de reacción t_r (s) — solo para d_total", 0.0, 2.0, step=0.1, key="t_r",
-              help="d_total = v₀·t_r + d_f (ec. 14). No afecta la animación (en la maqueta no hay conductor).")
+# --- Modelo avanzado ---------------------------------------------------------
+with sb.expander("Modelo avanzado de frenado", expanded=False):
+    st.checkbox("Usar fuerza resistente constante Fb", key="usar_B",
+                help="a = g·sen θ − Fb/m. Permite estudiar cómo influye la masa cuando Fb no depende de N.")
+    st.slider("Fuerza resistente Fb (N)", 0.0, 5.0, step=0.01, key="Fb", format="%.2f",
+              disabled=not st.session_state.usar_B)
+    st.caption("Modelo principal: Fb = μef·N. Con Fb constante, la aceleración sí depende de la masa.")
 
 sb.markdown("---")
 c1, c2 = sb.columns(2)
-c1.button("↺ Restaurar valores", on_click=restaurar, width="stretch")
+c1.button("↺ Restaurar", on_click=restaurar, width="stretch")
 c2.button("↻ Simular nuevamente", on_click=simular_otra_vez, width="stretch", type="primary")
 
 # ---------------------------------------------------------------------------
-# Cálculo (Python = fuente de verdad)
+# Cálculo (Python = fuente de verdad). Rodadura y tiempo de reacción fijos en 0.
 # ---------------------------------------------------------------------------
 P = fisica.Parametros(
-    theta_deg=float(theta), masa=float(st.session_state.masa), modelo=modelo,
-    mu_ef=float(st.session_state.mu), Fb=float(Fb), mu_r=float(st.session_state.mu_r),
+    theta_deg=theta, masa=masa, modelo=modelo,
+    mu_ef=float(st.session_state.mu), Fb=float(st.session_state.Fb), mu_r=0.0,
     modo=modo, v0=float(st.session_state.v0), s_suelta=float(st.session_state.s_suelta),
-    t_reaccion=float(st.session_state.t_r), L_fren=float(st.session_state.L_fren),
+    t_reaccion=0.0,
 )
 R = fisica.simular(P)
 if not R.valido:
     st.error("Parámetros inválidos: " + " ".join(R.errores))
     st.stop()
 FZ = R.fuerzas
+
 
 # ---------------------------------------------------------------------------
 # Encabezado
@@ -256,7 +261,7 @@ st.markdown(
 
 
 # ---------------------------------------------------------------------------
-# B. ESCENA 3D  +  C. PANEL DE RESULTADOS
+# Escena 3D
 # ---------------------------------------------------------------------------
 def datos_escena(res: fisica.Resultado) -> dict:
     p = res.params
@@ -272,7 +277,7 @@ def datos_escena(res: fisica.Resultado) -> dict:
         "pendiente_pct": fisica.pendiente_porcentaje(p.theta_deg),
         "masa": p.masa, "modelo": p.modelo, "g": p.g,
         "geo": {
-            "L_total": p.L_total, "ancho": 0.30, "L_fren": p.L_fren, "L_seg": p.L_seg,
+            "L_total": p.L_total, "ancho": fisica.ANCHO_PISTA, "L_fren": p.L_fren, "L_seg": p.L_seg,
             "largo_carro": p.largo_carro, "espesor_tope": p.espesor_tope,
             "x_ini_fren": p.x_ini_fren, "x_fin_fren": p.x_fin_fren, "x_max": p.x_max,
         },
@@ -303,7 +308,7 @@ def mostrar_html(html: str, alto: int) -> None:
 
 
 @st.cache_data(show_spinner=False)
-def _leer_plantilla(_mtime: float) -> str:
+def _leer_plantilla(mtime: float) -> str:  # mtime forma parte de la clave de caché
     return (RAIZ / "escena3d.html").read_text(encoding="utf-8")
 
 
@@ -312,322 +317,225 @@ def plantilla_html() -> str:
     return _leer_plantilla((RAIZ / "escena3d.html").stat().st_mtime)
 
 
-col3d, colres = st.columns([3.1, 1.25], gap="medium")
-
-with col3d:
-    datos = datos_escena(R)
-    html = plantilla_html().replace("/*__DATOS__*/null", json.dumps(datos, ensure_ascii=False))
-    mostrar_html(html, 790)
-    st.caption("🖱️ Arrastrar: girar · Rueda: zoom · Clic derecho o Shift + arrastrar: desplazar · Barra espaciadora: pausar/reanudar · "
-               "Clic sobre las mini-gráficas: ir a ese instante. La animación interpola las muestras calculadas en Python.")
-
+# Estados: verde = se detiene; amarillo = necesita más distancia; rojo = resistencia insuficiente.
 COLOR_RES = {
-    fisica.RES_DETENIDO: "#2e9d5b", fisica.RES_INSUFICIENTE: "#d63a3a",
-    fisica.RES_EXCEDE: "#d63a3a", fisica.RES_SIN_MOVIMIENTO: "#5f6b7a",
+    fisica.RES_DETENIDO: ("#2e9d5b", "#ffffff"), fisica.RES_EXCEDE: ("#f2b705", "#0b2545"),
+    fisica.RES_INSUFICIENTE: ("#d63a3a", "#ffffff"), fisica.RES_SIN_MOVIMIENTO: ("#5f6b7a", "#ffffff"),
 }
 TITULO_RES = {
-    fisica.RES_DETENIDO: "Detenido", fisica.RES_INSUFICIENTE: "Frenado insuficiente",
-    fisica.RES_EXCEDE: "Excede longitud disponible", fisica.RES_SIN_MOVIMIENTO: "Preparado · sin movimiento",
+    fisica.RES_DETENIDO: "Se detiene dentro de la zona de frenado",
+    fisica.RES_EXCEDE: "Desacelera, pero necesita más distancia",
+    fisica.RES_INSUFICIENTE: "Resistencia insuficiente: no desacelera",
+    fisica.RES_SIN_MOVIMIENTO: "Sin movimiento",
 }
+# Colores de las fuerzas: los mismos de la escena 3D
+CF = {"peso": "#c0392b", "normal": "#1f6fd1", "par": "#e07a73", "freno": "#ef7d1a", "neta": "#7d3c98",
+      "acel": "#16a085", "cin": "#0b2545"}
 
 
-def tarjeta(et, va, no="", cls=""):
-    return f'<div class="tarjeta {cls}"><div class="et">{et}</div><div class="va">{va}</div><div class="no">{no}</div></div>'
+def tarjeta(et, va, no="", color=None, ancha=False):
+    estilo = f' style="border-top-color:{color}"' if color else ""
+    cls = "tarjeta ancha" if ancha else "tarjeta"
+    return f'<div class="{cls}"{estilo}><div class="et">{et}</div><div class="va">{va}</div><div class="no">{no}</div></div>'
 
 
-with colres:
+def panel_resultados():
+    fondo, texto = COLOR_RES[R.resultado]
     st.markdown(
-        f'<div class="estado" style="background:{COLOR_RES[R.resultado]}">'
+        f'<div class="estado" style="background:{fondo};color:{texto}">'
         f'<div class="t1">Estado del experimento</div><div class="t2">{TITULO_RES[R.resultado]}</div>'
         f'<div class="t3">{coma(R.mensaje)}</div></div>', unsafe_allow_html=True)
     for adv in R.advertencias:
-        st.warning(coma(adv), icon="⚠️")
+        if not adv.startswith("Condición (12)"):          # ya lo dice el estado
+            st.caption("⚠️ " + coma(adv))
 
-    usa = (R.d_frenado_real / P.L_fren * 100) if R.d_frenado_real is not None else None
-    t_f = R.t_f_teorico
-    d_f = R.d_f_teorico
-    st.markdown('<div class="subt">Frenado (ec. 7 y 11)</div>', unsafe_allow_html=True)
-    cards = [
-        tarjeta("Aceleración en frenado", f(R.a_frenado, 3, "m/s²"), "negativa = desacelera", "n"),
-        tarjeta("Velocidad al frenar v₀", f(R.v_entrada, 3, "m/s"), "dada" if modo == "v0" else "calculada (suelta)", "v"),
-        tarjeta("Tiempo de frenado t_f", f(t_f, 3, "s") if math.isfinite(t_f) else "∞ · no se detiene", "v₀ / |a|", "n"),
-        tarjeta("Distancia de frenado d_f", f(d_f, 3, "m") if math.isfinite(d_f) else "∞ · no se detiene", "v₀² / (2|a|)", "n"),
-        tarjeta("Uso de la zona", f(usa, 1, "%") if usa is not None else "> 100 %" if R.resultado != fisica.RES_SIN_MOVIMIENTO else "—",
-                f"de {f(P.L_fren, 2)} m disponibles", "r" if usa is None else ""),
-        tarjeta("Aceleración previa", f(R.a_libre, 3, "m/s²") if modo == "reposo" else "—",
-                "zona de aceleración" if modo == "reposo" else "no aplica (modo v₀)", "g"),
-    ]
-    if P.t_reaccion > 0:
-        cards.append(tarjeta("Detención total", f(R.d_total_reaccion, 3, "m") if math.isfinite(R.d_total_reaccion) else "∞",
-                             f"v₀·t_r + d_f (t_r = {f(P.t_reaccion, 1)} s)", "g"))
-    st.markdown('<div class="tarjetas">' + "".join(cards) + "</div>", unsafe_allow_html=True)
-
-    st.markdown('<div class="subt">Fuerzas (N)</div>', unsafe_allow_html=True)
-    crit_txt = (f"θc = {f(fisica.angulo_critico_deg(P.mu_ef), 1)}°" if modelo == "A" else
-                (f"θc = {f(math.degrees(math.asin(Fb / FZ['peso'])), 1)}°" if FZ["peso"] > 0 and Fb / FZ["peso"] < 1 else "θc > 90°"))
-    cards = [
-        tarjeta("Peso mg", f(FZ["peso"], 3, "N"), f"m = {f(P.masa, 2)} kg", ""),
-        tarjeta("Normal N = mg cos θ", f(FZ["normal"], 3, "N"), "", ""),
-        tarjeta("mg sen θ (a favor)", f(FZ["peso_paralelo"], 3, "N"), f"θ = {f(theta, 1)}° · p = {f(fisica.pendiente_porcentaje(theta), 2)} %", ""),
-        tarjeta("Fuerza de frenado Fb", f(FZ["fuerza_frenado"], 3, "N"),
-                f"μef·N (modelo A)" if modelo == "A" else f"constante ({nivel.split(' ')[0]})", "n"),
-        tarjeta("μ equivalente Fb/N", f(FZ["mu_equivalente"], 3), f"tan θ = {f(math.tan(P.theta), 3)}", "g"),
-        tarjeta("Ángulo crítico", crit_txt, "por encima no se detiene", "g"),
-    ]
-    st.markdown('<div class="tarjetas">' + "".join(cards) + "</div>", unsafe_allow_html=True)
-
-    st.markdown('<div class="subt">Escenarios</div>', unsafe_allow_html=True)
-    nombre_def = f"Escenario {len(st.session_state.escenarios) + 1}"
-    nombre = st.text_input("Nombre del escenario", value="", placeholder=nombre_def, label_visibility="collapsed")
-    if st.button("💾 Guardar escenario", width="stretch", type="primary"):
-        d = fisica.resumen_dict(R)
-        d["Escenario"] = nombre.strip() or nombre_def
-        d["L_fren"] = P.L_fren
-        st.session_state.escenarios.append(d)
-        st.toast(f"Guardado: {d['Escenario']}", icon="💾")
-    st.caption(f"{len(st.session_state.escenarios)} escenario(s) guardado(s). Ver pestaña **Escenarios**.")
-
-# ---------------------------------------------------------------------------
-# Pestañas inferiores
-# ---------------------------------------------------------------------------
-tabs = st.tabs(["📈 Gráficas del movimiento", "📊 Análisis paramétrico", "🗂️ Escenarios",
-                "🧪 Comparación experimental", "📘 Modelo y ecuaciones", "✅ Verificación"])
-
-# --- 1. Gráficas x, v, a ----------------------------------------------------
-with tabs[0]:
-    st.caption("Curvas calculadas por el modelo. Zona azul: aceleración · zona naranja: frenado. "
-               "Las líneas discontinuas marcan el inicio del frenado y el instante exacto de detención. "
-               "Las mini-gráficas bajo la escena 3D muestran las mismas curvas con un marcador sincronizado con la animación.")
-    c1, c2, c3 = st.columns(3)
-    c1.plotly_chart(graficas.serie_temporal(R, "x"), width="stretch")
-    c2.plotly_chart(graficas.serie_temporal(R, "v"), width="stretch")
-    c3.plotly_chart(graficas.serie_temporal(R, "a"), width="stretch")
-    with st.expander("Ver tabla de muestras (t, x, v, a)"):
-        df_m = pd.DataFrame({"t (s)": R.t, "x (m)": R.x, "v (m/s)": R.v, "a (m/s²)": R.a,
-                             "fase": [fisica.NOMBRE_FASE[int(k)] for k in R.fase], "F resistente (N)": R.F_res})
-        st.dataframe(df_m, width="stretch", height=300)
-        st.download_button("⬇️ Descargar muestras (CSV)", exp.a_csv(df_m), "trayectoria.csv", "text/csv")
-
-# --- 2. Análisis paramétrico ------------------------------------------------
-with tabs[1]:
-    if modelo == "A":
-        extra = st.multiselect("Comparar además con μef =", [0.15, 0.20, 0.25, 0.40, 0.50, 0.60], default=[0.25, 0.40],
-                               help="Curvas adicionales con los demás parámetros constantes (como la figura 6 del documento).")
+    t_f, d_f = R.t_f_teorico, R.d_f_teorico
+    st.markdown('<div class="subt">Movimiento durante el frenado</div>', unsafe_allow_html=True)
+    if R.resultado == fisica.RES_DETENIDO:
+        et_d, no_d = "Distancia de frenado d_f", f"v₀²/(2|a|) · usa {f(R.d_frenado_real / P.L_fren * 100, 0)} % de {f(P.L_fren, 2)} m"
+    elif R.resultado == fisica.RES_EXCEDE:
+        et_d, no_d = "d_f teórica necesaria", f"con resistencia constante · supera los {f(P.L_fren, 2)} m disponibles"
     else:
-        extra = []
-    st.plotly_chart(graficas.distancia_vs_pendiente(P, extra), width="stretch")
-    b = fisica.barrido(P, "theta_deg", [0, 3, 5, 7])
-    tabla = pd.DataFrame({
-        "θ (°)": [0, 3, 5, 7],
-        "p (%)": [round(fisica.pendiente_porcentaje(t), 2) for t in (0, 3, 5, 7)],
-        "v de entrada (m/s)": np.round(b["v_entrada"], 3),
-        "a (m/s²)": np.round(b["a_frenado"], 3),
+        et_d, no_d = "Distancia de frenado d_f", "no existe: a ≥ 0"
+    cards = [
+        tarjeta("Velocidad al iniciar el frenado", f(R.v_entrada, 3, "m/s"),
+                "dada" if modo == "v0" else "calculada: v = √(2·a·s)", CF["cin"]),
+        tarjeta("Aceleración en el frenado", f(R.a_frenado, 3, "m/s²"),
+                "negativa = desacelera" if R.a_frenado < 0 else "no desacelera", CF["acel"]),
+        tarjeta("Tiempo de frenado t_f", f(t_f, 3, "s") if math.isfinite(t_f) else "∞ · no se detiene",
+                "t_f = v₀/|a|", CF["cin"]),
+        tarjeta(et_d, f(d_f, 3, "m") if math.isfinite(d_f) else "∞ · no se detiene", no_d,
+                {fisica.RES_DETENIDO: "#2e9d5b", fisica.RES_EXCEDE: "#f2b705"}.get(R.resultado, "#d63a3a")),
+    ]
+    st.markdown('<div class="tarjetas">' + "".join(cards) + "</div>", unsafe_allow_html=True)
+
+    # Posición absoluta (desde el extremo superior) ≠ distancia recorrida en el frenado
+    if R.resultado == fisica.RES_DETENIDO:
+        txt = (f"📍 <b>Posición de detención</b> sobre la pista: x = {f(R.x_detencion, 3)} m (medida desde el extremo superior).<br>"
+               f"📏 <b>Distancia de frenado</b>: d_f = x − {f(P.x_ini_fren, 2)} m = {f(R.d_frenado_real, 3)} m "
+               "(medida desde el inicio de la zona de frenado).")
+    elif R.t_tope is not None:
+        txt = (f"📍 El vehículo sale de la zona de frenado (x = {f(P.x_fin_fren, 2)} m) y su frente alcanza el tope "
+               f"(x = {f(P.x_max, 2)} m) a {f(R.v_tope, 3)} m/s. El choque no se modela.")
+    else:
+        txt = f"📍 El vehículo permanece en x = {f(R.x_final, 3)} m (medida desde el extremo superior)."
+    st.markdown(f'<div class="posicion">{txt}</div>', unsafe_allow_html=True)
+
+    st.markdown('<div class="subt">Fuerzas en la zona de frenado</div>', unsafe_allow_html=True)
+    F_neta = FZ["peso_paralelo"] - FZ["fuerza_frenado"]
+    cards = [
+        tarjeta("Peso W = mg", f(FZ["peso"], 3, "N"), f"m = {f(P.masa * 1000, 0)} g = {f(P.masa, 3)} kg", CF["peso"]),
+        tarjeta("Normal N = mg cos θ", f(FZ["normal"], 3, "N"), "perpendicular a la pista", CF["normal"]),
+        tarjeta("Componente paralela mg sen θ", f(FZ["peso_paralelo"], 3, "N"), "a favor del descenso", CF["par"]),
+        tarjeta("Fuerza resistente Fb", f(FZ["fuerza_frenado"], 3, "N"),
+                "Fb = μef·N" if modelo == "A" else "constante (modelo avanzado)", CF["freno"]),
+        tarjeta("Fuerza resultante ΣF∥ = mg sen θ − Fb", f(F_neta, 3, "N"),
+                ("negativa: apunta hacia arriba de la pendiente y frena" if F_neta < 0 else
+                 "no negativa: no hay desaceleración") + f" · ΣF∥ = m·a", CF["neta"], ancha=True),
+    ]
+    st.markdown('<div class="tarjetas">' + "".join(cards) + "</div>", unsafe_allow_html=True)
+
+
+# ---------------------------------------------------------------------------
+# SECCIONES
+# ---------------------------------------------------------------------------
+tabs = st.tabs(["🚗 Simulador", "📊 Análisis de variables", "📘 Modelo matemático", "✅ Verificación"])
+
+# --- 1. Simulador -------------------------------------------------------------
+with tabs[0]:
+    col3d, colres = st.columns([3.1, 1.25], gap="medium")
+    with col3d:
+        datos = datos_escena(R)
+        html = plantilla_html().replace("/*__DATOS__*/null", json.dumps(datos, ensure_ascii=False))
+        mostrar_html(html, 850)
+        st.caption("Arrastrar: girar · Rueda: zoom · Clic derecho o Shift + arrastrar: desplazar · Espacio: pausar/reanudar · "
+                   "Clic en las gráficas: ir a ese instante. Con **Mostrar fuerzas** y la cámara **Lateral** se ve el "
+                   "diagrama de cuerpo libre ampliado.")
+    with colres:
+        panel_resultados()
+
+# --- 2. Análisis de variables -------------------------------------------------
+with tabs[1]:
+    st.caption("Cada curva se calcula con `fisica.py` manteniendo constantes las demás variables del panel izquierdo. "
+               "La línea naranja es la longitud de la zona de frenado; la zona roja, donde el vehículo no desacelera.")
+    st.plotly_chart(graficas.distancia_vs_pendiente(P))
+    angs = list(fisica.ANGULOS_MAQUETA)
+    b = fisica.barrido(P, "theta_deg", angs)
+    st.dataframe(pd.DataFrame({
+        "θ (°)": [f(a, 1) for a in angs],
+        "Pendiente (%)": [f(fisica.pendiente_porcentaje(a), 2) for a in angs],
+        "Desnivel Δh (cm)": [f(fisica.L_TOTAL * math.sin(math.radians(a)) * 100, 1) for a in angs],
+        "v al iniciar el frenado (m/s)": [f(v, 3) for v in b["v_entrada"]],
+        "a (m/s²)": [f(v, 3) for v in b["a_frenado"]],
         "t_f (s)": [f(v, 3) if np.isfinite(v) else "no se detiene" for v in b["t_f"]],
         "d_f (m)": [f(v, 3) if np.isfinite(v) else "no se detiene" for v in b["d_f"]],
-        "¿Cabe en la zona?": ["Sí" if c else "No" for c in b["cabe"]],
-    })
-    st.dataframe(tabla, width="stretch", hide_index=True)
+        "¿Se detiene en la zona?": ["Sí" if c else "No" for c in b["cabe"]],
+    }), width="stretch", hide_index=True)
+    st.plotly_chart(graficas.distancia_vs_friccion(P))
+    st.plotly_chart(graficas.distancia_vs_velocidad(P))
+    with st.expander("Avanzado · Efecto de la masa en los dos modelos", expanded=False):
+        Fb_comp = float(st.session_state.Fb)
+        st.plotly_chart(graficas.distancia_vs_masa(P, Fb_comp))
+        st.info(f"Con Fb = μef·N, la fuerza resistente crece con m igual que mg sen θ: **m se cancela** y "
+                f"a = g(sen θ − μef cos θ). Con Fb constante (aquí {f(Fb_comp, 2)} N, ajustable en "
+                "«Modelo avanzado de frenado»), a = g sen θ − Fb/m **sí depende de m**: un vehículo más pesado "
+                "frena peor con la misma fuerza.", icon="💡")
 
-    st.plotly_chart(graficas.distancia_vs_friccion(P), width="stretch")
-    # Sensibilidad
-    if modelo == "A":
-        st.markdown("**Sensibilidad de d_f a μef** (demás variables constantes)")
-        mus = sorted(set([0.10, 0.15, 0.20, 0.25, 0.30, 0.40, 0.50, 0.60, 0.70, 0.80, round(P.mu_ef, 2)]))
-        bm = fisica.barrido(P, "mu_ef", mus)
-        ref = R.d_f_teorico
-        filas = []
-        for m_, d_ in zip(mus, bm["d_f"]):
-            var = (d_ - ref) / ref * 100 if np.isfinite(d_) and math.isfinite(ref) and ref > 0 else None
-            filas.append({"μef": f(m_, 2), "d_f (m)": f(d_, 3) if np.isfinite(d_) else "no se detiene",
-                          "variación vs. actual (%)": (("+" if var > 0 else "") + f(var, 1)) if var is not None else "—",
-                          "actual": "◀" if abs(m_ - P.mu_ef) < 1e-9 else ""})
-        st.dataframe(pd.DataFrame(filas), width="stretch", hide_index=True)
-    st.markdown("**La masa en los dos modelos**")
-    st.plotly_chart(graficas.distancia_vs_masa(P, Fb if modelo == "B" else st.session_state.B2), width="stretch")
-    st.info("Modelo A: Fb = μef·m·g·cos θ crece con m, de modo que **m se cancela** en a = g(sen θ − μef cos θ): "
-            "cambiar solo la masa no cambia la desaceleración. Modelo B: con Fb constante, a = g sen θ − Fb/m "
-            "**sí depende de m**: un carrito más pesado frena peor con el mismo patín.", icon="💡")
 
-# --- 3. Escenarios ----------------------------------------------------------
+# --- 3. Modelo matemático -----------------------------------------------------
+def svg_dcl() -> str:
+    """Diagrama de cuerpo libre estático (ángulo exagerado a 20° para que se lea)."""
+    th = math.radians(20)
+    cx, cy = 300, 170
+    ux, uy = math.cos(th), math.sin(th)          # dirección de descenso (pantalla: y hacia abajo)
+    nx, ny = math.sin(th), -math.cos(th)         # normal hacia afuera
+
+    def fl(x0, y0, dx, dy, largo, col, dash=False, ancho=3):
+        x1, y1 = x0 + dx * largo, y0 + dy * largo
+        d = ' stroke-dasharray="7 5"' if dash else ""
+        return (f'<line x1="{x0:.1f}" y1="{y0:.1f}" x2="{x1:.1f}" y2="{y1:.1f}" stroke="{col}" stroke-width="{ancho}"{d} '
+                f'marker-end="url(#p{col[1:]})"/>')
+
+    cols = [CF["peso"], CF["normal"], CF["par"], CF["freno"]]
+    marcas = "".join(
+        f'<marker id="p{c[1:]}" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse">'
+        f'<path d="M0,0 L10,5 L0,10 z" fill="{c}"/></marker>' for c in cols)
+    x0, y0 = cx - 260 * ux, cy - 260 * uy
+    x1, y1 = cx + 230 * ux, cy + 230 * uy
+    bx, by = cx - nx * 0, cy
+    caja = (f'<g transform="translate({cx},{cy}) rotate(20)"><rect x="-38" y="-30" width="76" height="30" rx="6" '
+            f'fill="#dfe8f3" stroke="#13315c" stroke-width="1.5"/></g>')
+    ccx, ccy = cx + nx * 15, cy + ny * 15
+    partes = [
+        f'<line x1="{x0:.0f}" y1="{y0:.0f}" x2="{x1:.0f}" y2="{y1:.0f}" stroke="#8a6d4b" stroke-width="5"/>',
+        f'<line x1="{x0:.0f}" y1="{y1:.0f}" x2="{x1:.0f}" y2="{y1:.0f}" stroke="#9aa5b4" stroke-width="1.5" stroke-dasharray="4 4"/>',
+        f'<path d="M {x1 - 70:.0f} {y1:.0f} A 70 70 0 0 0 {x1 - 70 * ux:.0f} {y1 - 70 * uy:.0f}" fill="none" stroke="#0b2545" stroke-width="1.5"/>',
+        f'<text x="{x1 - 98:.0f}" y="{y1 - 9:.0f}" font-size="15" fill="#0b2545">θ</text>',
+        caja,
+        fl(ccx, ccy, 0, 1, 120, CF["peso"]),
+        fl(ccx, ccy, nx, ny, 113, CF["normal"]),
+        fl(ccx, ccy, ux, uy, 41, CF["par"], dash=True, ancho=2.5),
+        fl(ccx, ccy, -nx, -ny, 113, CF["par"], dash=True, ancho=2.5),
+        fl(ccx, ccy, -ux, -uy, 85, CF["freno"]),
+        f'<text x="{ccx + 6:.0f}" y="{ccy + 135:.0f}" font-size="14" fill="{CF["peso"]}" font-weight="700">mg</text>',
+        f'<text x="{ccx + nx * 120 + 6:.0f}" y="{ccy + ny * 120:.0f}" font-size="14" fill="{CF["normal"]}" font-weight="700">N</text>',
+        f'<text x="{ccx + ux * 48 + 4:.0f}" y="{ccy + uy * 48 + 18:.0f}" font-size="13" fill="{CF["par"]}">mg sen θ</text>',
+        f'<text x="{ccx - nx * 113 - 96:.0f}" y="{ccy - ny * 113 + 4:.0f}" font-size="13" fill="{CF["par"]}">mg cos θ</text>',
+        f'<text x="{ccx - ux * 95 - 30:.0f}" y="{ccy - uy * 95 - 8:.0f}" font-size="14" fill="{CF["freno"]}" font-weight="700">F<tspan baseline-shift="sub" font-size="10">b</tspan></text>',
+        f'<line x1="{x1 - 120:.0f}" y1="40" x2="{x1 - 120 + 60 * ux:.0f}" y2="{40 + 60 * uy:.0f}" stroke="#0b2545" stroke-width="1.5" marker-end="url(#p{CF["peso"][1:]})"/>',
+        f'<text x="{x1 - 120 + 64 * ux:.0f}" y="{44 + 60 * uy:.0f}" font-size="13" fill="#0b2545">+x (descenso)</text>',
+    ]
+    svg = (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 340" width="100%" font-family="Segoe UI, Arial">'
+           f'<defs>{marcas}</defs><rect width="600" height="340" fill="#fbfcfe"/>{"".join(partes)}'
+           f'<text x="12" y="316" font-size="11" fill="#5f6b7a">Ángulo exagerado (20°) para que el diagrama se lea.</text>'
+           f'<text x="12" y="332" font-size="11" fill="#5f6b7a">Líneas discontinuas: componentes de mg (reemplazan a mg, no se suman).</text></svg>')
+    return base64.b64encode(svg.encode("utf-8")).decode("ascii")
+
+
 with tabs[2]:
-    esc = st.session_state.escenarios
-    c1, c2, c3 = st.columns([1.3, 1, 1])
-
-    def cargar_ejemplos():
-        base = P.copia(modelo="A", modo="v0", v0=1.0, masa=0.35, L_fren=0.80, mu_r=0.0)
-        ejemplos = [("Ejemplo 1 · θ=3°, μ=0,30", dict(theta_deg=3.0, mu_ef=0.30)),
-                    ("Ejemplo 2 · θ=7°, μ=0,30", dict(theta_deg=7.0, mu_ef=0.30)),
-                    ("Ejemplo 3 · θ=7°, μ=0,20", dict(theta_deg=7.0, mu_ef=0.20))]
-        for n, cambios in ejemplos:
-            r = fisica.simular(base.copia(**cambios))
-            d = fisica.resumen_dict(r)
-            d["Escenario"] = n
-            st.session_state.escenarios.append(d)
-
-    c1.button("➕ Cargar los 3 escenarios de ejemplo", on_click=cargar_ejemplos, width="stretch")
-    if c3.button("🗑️ Eliminar todos", width="stretch", disabled=not esc):
-        st.session_state.escenarios = []
-        st.rerun()
-    if not esc:
-        st.info("Aún no hay escenarios. Ajuste los controles y pulse **Guardar escenario** en el panel de resultados, "
-                "o cargue los ejemplos.")
-    else:
-        nombres = [e["Escenario"] for e in esc]
-        ref_nombre = c2.selectbox("Referencia para el % de variación", nombres, index=0)
-        ref = next(e for e in esc if e["Escenario"] == ref_nombre)
-
-        def var_pct(v, r):
-            if v is None or r is None or not math.isfinite(v) or not math.isfinite(r) or abs(r) < 1e-12:
-                return None
-            return (v - r) / abs(r) * 100
-
-        filas = []
-        for e in esc:
-            filas.append({
-                "Escenario": e["Escenario"],
-                "θ (°)": e["theta_deg"], "p (%)": round(e["pendiente_pct"], 2),
-                "Modelo": e["modelo"],
-                "μef / Fb": (f"μ = {e['mu_ef']:.2f}" if e["modelo"] == "A" else f"Fb = {e['Fb']:.2f} N").replace(".", ","),
-                "m (kg)": e["masa"],
-                "v₀ entrada (m/s)": round(e["v_entrada"], 3),
-                "a (m/s²)": round(e["a_frenado"], 3),
-                "t_f (s)": e["t_f"], "d_f (m)": e["d_f"],
-                "¿Se detiene en la zona?": "Sí" if e["se_detiene"] else "No",
-                "Δ a (%)": var_pct(e["a_frenado"], ref["a_frenado"]),
-                "Δ t_f (%)": var_pct(e["t_f"], ref["t_f"]),
-                "Δ d_f (%)": var_pct(e["d_f"], ref["d_f"]),
-            })
-        T = pd.DataFrame(filas)
-        st.dataframe(
-            T, width="stretch", hide_index=True,
-            column_config={
-                "t_f (s)": st.column_config.NumberColumn(format="%.3f"),
-                "d_f (m)": st.column_config.NumberColumn(format="%.3f"),
-                "Δ a (%)": st.column_config.NumberColumn(format="%+.1f %%"),
-                "Δ t_f (%)": st.column_config.NumberColumn(format="%+.1f %%"),
-                "Δ d_f (%)": st.column_config.NumberColumn(format="%+.1f %%"),
-            })
-        st.caption("t_f y d_f vacíos = el vehículo no desacelera (no hay tiempo finito de detención). "
-                   "Δ% = (valor − referencia)/|referencia| × 100.")
-        g1, g2, g3 = st.columns(3)
-        T["|a| (m/s²)"] = T["a (m/s²)"].abs()
-        g1.plotly_chart(graficas.barras_escenarios(T, "d_f (m)", "Distancia de frenado", "d_f (m)"), width="stretch")
-        g2.plotly_chart(graficas.barras_escenarios(T, "t_f (s)", "Tiempo de frenado", "t_f (s)"), width="stretch")
-        g3.plotly_chart(graficas.barras_escenarios(T, "a (m/s²)", "Aceleración en frenado", "a (m/s²)"), width="stretch")
-        c1, c2 = st.columns([2, 1])
-        borrar = c1.multiselect("Seleccionar escenarios para eliminar", nombres)
-        if c2.button("Eliminar seleccionados", disabled=not borrar, width="stretch"):
-            st.session_state.escenarios = [e for e in esc if e["Escenario"] not in borrar]
-            st.rerun()
-        st.download_button("⬇️ Exportar tabla de escenarios (CSV)", exp.a_csv(T), "escenarios.csv", "text/csv")
-
-# --- 4. Comparación experimental -------------------------------------------
-with tabs[3]:
-    st.markdown("#### Comparación experimental")
-    st.markdown(
-        "Introduzca o cargue los datos **medidos en la maqueta**. Para cada fila se calcula la predicción del modelo con "
-        "las mismas condiciones (v₀ medida al **inicio** de la zona de frenado) y el error "
-        "`|X_sim − X_exp| / |X_exp| × 100` (ec. 16). Si `X_exp = 0`, el error relativo no está definido y se "
-        "reporta la diferencia absoluta.")
-    st.caption("Columnas: ensayo, repeticion, theta_deg, masa_kg, v0_m_s, modelo (A/B), mu_ef, Fb_N, d_exp_m, t_exp_s, "
-               "observaciones. Se acepta separador `,` o `;` y coma o punto decimal.")
-    c1, c2, c3 = st.columns([2, 1, 1])
-    archivo = c1.file_uploader("Cargar CSV de ensayos", type=["csv", "txt"])
-    if archivo is not None and st.session_state.get("archivo_leido") != (archivo.name, archivo.size):
-        try:
-            st.session_state.tabla_exp = exp.leer_csv(archivo.getvalue())
-            st.session_state.archivo_leido = (archivo.name, archivo.size)
-            st.session_state.editor_ver += 1
-            st.success(f"Leídas {len(st.session_state.tabla_exp)} filas de {archivo.name}.")
-        except Exception as e:  # noqa: BLE001
-            st.error(f"No se pudo leer el archivo: {e}")
-    if c2.button("Cargar plantilla de formato", width="stretch",
-                 help="Carga datos/ejemplo.csv: valores FICTICIOS solo para ver el formato."):
-        st.session_state.tabla_exp = exp.leer_csv((RAIZ / "datos" / "ejemplo.csv").read_bytes())
-        st.session_state.editor_ver += 1
-    if c3.button("Vaciar tabla", width="stretch"):
-        st.session_state.tabla_exp = exp.tabla_vacia(3)
-        st.session_state.editor_ver += 1
-        st.session_state.archivo_leido = None
-
-    editada = st.data_editor(
-        st.session_state.tabla_exp, num_rows="dynamic", width="stretch",
-        key=f"editor_{st.session_state.editor_ver}",
-        column_config={
-            "ensayo": st.column_config.TextColumn("Ensayo (ID)"),
-            "repeticion": st.column_config.NumberColumn("Rep.", format="%d", min_value=1, step=1),
-            "theta_deg": st.column_config.NumberColumn("θ (°)", min_value=0.0, max_value=89.0, format="%.2f"),
-            "masa_kg": st.column_config.NumberColumn("m (kg)", min_value=0.0, format="%.3f"),
-            "v0_m_s": st.column_config.NumberColumn("v₀ (m/s)", min_value=0.0, format="%.3f"),
-            "modelo": st.column_config.SelectboxColumn("Modelo", options=["A", "B"], default="A"),
-            "mu_ef": st.column_config.NumberColumn("μef (A)", min_value=0.0, format="%.3f"),
-            "Fb_N": st.column_config.NumberColumn("Fb (N) (B)", min_value=0.0, format="%.3f"),
-            "d_exp_m": st.column_config.NumberColumn("d_f exp (m)", min_value=0.0, format="%.3f"),
-            "t_exp_s": st.column_config.NumberColumn("t_f exp (s)", min_value=0.0, format="%.3f"),
-            "observaciones": st.column_config.TextColumn("Observaciones"),
-        })
-    res_exp, avisos = exp.comparar(editada)
-    if res_exp.empty:
-        st.info("La tabla está vacía. Escriba los datos de los ensayos o cargue un CSV. "
-                "**No se muestran datos experimentales ficticios como si fueran mediciones.**")
-    else:
-        if res_exp["observaciones"].astype(str).str.contains("FICTICIO", case=False).any():
-            st.warning("La tabla contiene filas marcadas como **FICTICIAS** (plantilla de formato). "
-                       "No las use como resultados experimentales.", icon="⚠️")
-        for a in avisos:
-            st.caption("• " + a)
-        st.markdown("**Resultados por fila**")
-        st.dataframe(res_exp, width="stretch", hide_index=True,
-                     column_config={c: st.column_config.NumberColumn(format="%.3f") for c in
-                                    ["a_sim_m_s2", "d_exp_m", "d_sim_m", "dif_d_m", "t_exp_s", "t_sim_s", "dif_t_s",
-                                     "mu_ef_calibrado_ec15", "error_d_pct", "error_t_pct"]})
-        agg = exp.resumen_por_ensayo(res_exp)
-        if not agg.empty and (agg["n"] > 1).any():
-            st.markdown("**Promedio por ensayo (media ± desviación estándar, ec. 16a)**")
-            st.dataframe(agg, width="stretch", hide_index=True,
-                         column_config={c: st.column_config.NumberColumn(format="%.3f") for c in agg.columns
-                                        if c not in ("ensayo", "n", "modelo")})
-        c1, c2 = st.columns(2)
-        c1.plotly_chart(graficas.comparacion_experimental(res_exp), width="stretch")
-        with c2:
-            st.markdown("**Calibración de μef (método 1, ec. 15)**")
-            st.latex(r"\mu_{ef}=\frac{|a|+g\,\mathrm{sen}\,\theta}{g\cos\theta},\qquad |a|=\frac{v_0^2}{2\,d_{exp}}")
-            st.caption("La columna `mu_ef_calibrado_ec15` estima μef de cada ensayo a partir de v₀ y d_exp medidos. "
-                       "Sirve para calibrar los niveles B1, B2 y B3.")
-            st.download_button("⬇️ Exportar comparación (CSV Excel ES: ; y ,)", exp.a_csv(res_exp, True),
-                               "comparacion_experimental.csv", "text/csv", width="stretch")
-            st.download_button("⬇️ Exportar comparación (CSV estándar)", exp.a_csv(res_exp, False),
-                               "comparacion_experimental_std.csv", "text/csv", width="stretch")
-            if not agg.empty:
-                st.download_button("⬇️ Exportar promedios por ensayo (CSV)", exp.a_csv(agg, True),
-                                   "promedios_por_ensayo.csv", "text/csv", width="stretch")
-
-# --- 5. Modelo y ecuaciones -------------------------------------------------
-with tabs[4]:
     c1, c2 = st.columns(2)
     with c1:
-        st.markdown("#### Diagrama de cuerpo libre y ecuaciones")
-        st.markdown("Eje **x** paralelo a la pista, **positivo en el descenso**; eje **y** perpendicular, hacia afuera.")
-        st.latex(r"N = mg\cos\theta \qquad mg_{\parallel}=mg\,\mathrm{sen}\,\theta \qquad mg_{\perp}=mg\cos\theta")
+        st.markdown("#### Diagrama de cuerpo libre")
+        st.markdown(f'<img src="data:image/svg+xml;base64,{svg_dcl()}" style="width:100%;border:1px solid #d6dfeb;border-radius:9px">',
+                    unsafe_allow_html=True)
+        st.markdown("Eje **x** paralelo a la pista, **positivo en el descenso**; eje **y** perpendicular a la pista.")
+        st.markdown("#### Hipótesis")
+        st.markdown("""
+- **Partícula** con movimiento rectilíneo sobre una pendiente constante.
+- **Fuerza resistente constante** dentro de la zona de frenado; incluye la fricción del patín y la rodadura.
+- Fuera de la zona de frenado el patín no toca la pista: no hay fuerza resistente (rodadura despreciada).
+- Sin resistencia del aire. El giro de las ruedas en 3D es solo visual.
+- Al detenerse se calcula el instante exacto; después v = 0 (no hay movimiento hacia atrás).
+- El tope final no es un freno: si el vehículo llega a él, la simulación termina en el contacto.
+""")
+    with c2:
+        st.markdown("#### Segunda ley de Newton")
+        st.latex(r"\Sigma F_y = 0 \;\Rightarrow\; N = mg\cos\theta")
         st.latex(r"\Sigma F_x = ma \;\Rightarrow\; mg\,\mathrm{sen}\,\theta - F_b = ma")
-        st.latex(r"\text{Modelo A: } F_b=\mu_{ef}N \;\Rightarrow\; a = g\,(\mathrm{sen}\,\theta-\mu_{ef}\cos\theta)")
-        st.latex(r"\text{Modelo B: } F_b=\text{cte} \;\Rightarrow\; a = g\,\mathrm{sen}\,\theta - F_b/m")
+        st.latex(r"\text{Modelo principal: } F_b=\mu_{ef}N \;\Rightarrow\; a = g\,(\mathrm{sen}\,\theta-\mu_{ef}\cos\theta)")
+        st.latex(r"\text{Modelo avanzado: } F_b=\text{cte} \;\Rightarrow\; a = g\,\mathrm{sen}\,\theta - F_b/m")
+        st.markdown("#### Cinemática con aceleración constante")
         st.latex(r"v=v_0+at \qquad x=x_0+v_0t+\tfrac12at^2 \qquad v^2=v_0^2+2a\,\Delta x")
         st.latex(r"a<0:\quad t_f=\frac{v_0}{|a|}\qquad d_f=\frac{v_0^2}{2|a|}")
-        st.latex(r"\text{Se detiene (modelo A, descenso)} \iff \mu_{ef}>\tan\theta \qquad p(\%)=100\tan\theta")
-        st.latex(r"\text{Zonas sin patín: } a = g\,(\mathrm{sen}\,\theta-\mu_r\cos\theta)")
-    with c2:
+        st.latex(r"\text{Se detiene} \iff \mu_{ef}>\tan\theta \;\; (F_b>mg\,\mathrm{sen}\,\theta) \qquad p(\%)=100\tan\theta")
+        st.latex(r"\text{Soltado desde el reposo: } v_{entrada}=\sqrt{2\,g\,\mathrm{sen}\,\theta\; s}")
+        st.markdown("#### Relación con trabajo y energía")
+        st.latex(r"W_{neto}=\Delta K:\quad (mg\,\mathrm{sen}\,\theta - F_b)\,d_f = 0-\tfrac12 m v_0^2 \;\Rightarrow\; d_f=\frac{v_0^2}{2|a|}")
+        st.markdown("La energía cinética inicial más la energía potencial liberada al bajar d_f es disipada por el "
+                    "trabajo de Fb. **El código no calcula energías:** resuelve las ecuaciones cinemáticas; el teorema "
+                    "trabajo–energía se presenta como justificación equivalente de d_f.")
         st.markdown("#### Desarrollo numérico del escenario actual")
         s, c = math.sin(P.theta), math.cos(P.theta)
         st.markdown(f"- sen θ = {f(s, 5)}; cos θ = {f(c, 5)}; tan θ = {f(math.tan(P.theta), 5)}")
-        st.markdown(f"- mg = {f(P.masa, 3)} · 9,81 = **{f(FZ['peso'], 4)} N**;  N = mg cos θ = **{f(FZ['normal'], 4)} N**")
+        st.markdown(f"- m = {f(P.masa * 1000, 0)} g = {f(P.masa, 3)} kg → mg = **{f(FZ['peso'], 4)} N**; "
+                    f"N = mg cos θ = **{f(FZ['normal'], 4)} N**; mg sen θ = **{f(FZ['peso_paralelo'], 4)} N**")
         if modelo == "A":
-            st.markdown(f"- a = 9,81 · ({f(s, 5)} − {f(P.mu_ef, 3)} · {f(c, 5)}) = **{f(R.a_frenado, 4)} m/s²**")
-            st.markdown(f"- Fb = μef·N = {f(P.mu_ef, 3)} · {f(FZ['normal'], 4)} = **{f(FZ['fuerza_frenado'], 4)} N**")
+            st.markdown(f"- Fb = μef·N = {f(P.mu_ef, 2)} · {f(FZ['normal'], 4)} = **{f(FZ['fuerza_frenado'], 4)} N**")
+            st.markdown(f"- a = 9,81 · ({f(s, 5)} − {f(P.mu_ef, 2)} · {f(c, 5)}) = **{f(R.a_frenado, 4)} m/s²**")
         else:
-            st.markdown(f"- a = 9,81 · {f(s, 5)} − {f(Fb, 3)} / {f(P.masa, 3)} = **{f(R.a_frenado, 4)} m/s²**")
+            st.markdown(f"- a = 9,81 · {f(s, 5)} − {f(P.Fb, 2)} / {f(P.masa, 3)} = **{f(R.a_frenado, 4)} m/s²**")
         if modo == "reposo":
-            st.markdown(f"- Zona de aceleración: a₁ = {f(R.a_libre, 4)} m/s²; v₀ = √(2·a₁·s) = √(2·{f(R.a_libre, 4)}·{f(P.s_suelta, 2)}) "
+            st.markdown(f"- Zona de aceleración: a₁ = g sen θ = {f(R.a_libre, 4)} m/s²; v = √(2·{f(R.a_libre, 4)}·{f(P.s_suelta, 2)}) "
                         f"= **{f(R.v_entrada, 4)} m/s**")
         if math.isfinite(R.t_f_teorico):
             st.markdown(f"- t_f = {f(R.v_entrada, 3)} / {f(abs(R.a_frenado), 4)} = **{f(R.t_f_teorico, 4)} s**")
@@ -635,66 +543,61 @@ with tabs[4]:
                         f"({'cabe' if R.d_f_teorico <= P.L_fren else 'NO cabe'} en {f(P.L_fren, 2)} m)")
         else:
             st.markdown("- a ≥ 0 → **no hay desaceleración neta**: no existe t_f finito.")
-        st.markdown("#### Hipótesis y simplificaciones")
-        st.markdown("""
-- **H1** Movimiento rectilíneo · **H2** partícula (la rotación de las ruedas en 3D es solo visual) ·
-  **H3** Fb constante · **H4** pendiente constante · **H5** sin resistencia del aire.
-- **H6** La rodadura está **incluida en μef / Fb** dentro de la zona de frenado. Fuera de ella el patín no
-  toca la pista y solo actúa μr (0 por defecto). Así **no se cuenta dos veces**.
-- La fricción del patín **no** se aplica en la zona de aceleración.
-- **Normal total ≠ precarga del patín.** En el modelo A, μef se define respecto a N = mg cos θ;
-  la precarga Np del tornillo solo fija el valor de Fb = μp·Np (modelo B).
-- **Detención:** se calcula el instante exacto t = v₀/|a|; después v = 0 y a = 0 (no se extrapola la parábola,
-  no hay movimiento hacia atrás).
-- **Reposo estático:** se exige Fs,max ≥ mg sen θ. Se toma μs = μef (o Fs,max = Fb), lo cual es conservador
-  porque en la realidad μs ≥ μk. Con esta hipótesis, si el carrito logra detenerse también permanece quieto.
-- **Tope final:** no es un sistema de frenado. Si el carrito llega a él, la simulación termina en el contacto y se
-  informa la velocidad de impacto; el choque no se modela.
-- **Punto de referencia:** x es la posición del centro del carrito (donde está el patín). d_f es una diferencia de
-  posiciones, así que no cambia si se mide con el frente del carrito.
-""")
 
-# --- 6. Verificación --------------------------------------------------------
-with tabs[5]:
+# --- 4. Verificación ----------------------------------------------------------
+with tabs[3]:
     st.markdown("#### Casos de comprobación (calculados en vivo con `fisica.py`)")
+    st.caption("En cada caso, el valor esperado se calcula aparte con la fórmula analítica y se compara con lo que "
+               "entrega el simulador.")
     casos = []
-    ref = fisica.prediccion_frenado(5.0, 0.35, 1.0, "A", mu_ef=0.30)
-    casos.append(("Caso del documento: v₀=1 m/s, θ=5°, μ=0,30", "a ≈ −2,08; t_f ≈ 0,48 s; d_f ≈ 0,24 m",
-                  f"a = {f(ref['a'], 3)}; t_f = {f(ref['t_f'], 3)}; d_f = {f(ref['d_f'], 3)}",
-                  abs(ref["a"] + 2.08) < 0.005 and abs(ref["t_f"] - 0.48) < 0.005 and abs(ref["d_f"] - 0.24) < 0.005))
-    for th, esperado in ((0, 0.170), (3, 0.0), (7, 0.0)):
-        r = fisica.prediccion_frenado(th, 0.35, 1.0, "A", mu_ef=0.30)
+    ref = fisica.simular(fisica.Parametros(theta_deg=5.0, masa=0.35, mu_ef=0.30, v0=1.0))
+    casos.append(("Caso del documento: m = 350 g, v₀ = 1 m/s, θ = 5°, μef = 0,30",
+                  "a ≈ −2,08 m/s²; t_f ≈ 0,48 s; d_f ≈ 0,24 m",
+                  f"a = {f(ref.a_frenado, 4)}; t_f = {f(ref.t_f_teorico, 4)}; d_f = {f(ref.d_f_teorico, 4)}",
+                  abs(ref.a_frenado + 2.08) < 0.005 and abs(ref.t_f_teorico - 0.48) < 0.005 and abs(ref.d_f_teorico - 0.24) < 0.005))
+    for th in fisica.ANGULOS_MAQUETA:
+        r = fisica.simular(fisica.Parametros(theta_deg=th, mu_ef=0.30, v0=1.0))
         a_teo = 9.81 * (math.sin(math.radians(th)) - 0.30 * math.cos(math.radians(th)))
-        casos.append((f"θ = {th}° (μ=0,30, v₀=1)", f"a = {f(a_teo, 3)}", f"a = {f(r['a'], 3)}; d_f = {f(r['d_f'], 3)}",
-                      abs(r["a"] - a_teo) < 1e-12 and r["se_detiene"]))
-    r = fisica.simular(fisica.Parametros(theta_deg=10, mu_ef=0.15))
-    casos.append(("Fricción insuficiente (θ=10°, μ=0,15)", "no se detiene, t_f = ∞", f"{r.resultado}; t_f = {r.t_f_teorico}",
-                  r.resultado == fisica.RES_INSUFICIENTE and math.isinf(r.t_f_teorico)))
+        d_teo = 1.0 / (2 * abs(a_teo))
+        casos.append((f"θ = {th:g}° (μef = 0,30, v₀ = 1 m/s)", f"a = {f(a_teo, 4)}; d_f = {f(d_teo, 4)}",
+                      f"a = {f(r.a_frenado, 4)}; d_f simulada = {f(r.d_frenado_real, 4)}",
+                      abs(r.a_frenado - a_teo) < 1e-12 and r.resultado == fisica.RES_DETENIDO
+                      and abs(r.d_frenado_real - d_teo) < 1e-9))
+    r = fisica.simular(fisica.Parametros(theta_deg=4.0, modo="reposo", s_suelta=0.50))
+    v_teo = math.sqrt(2 * 9.81 * math.sin(math.radians(4)) * 0.50)
+    casos.append(("Soltado desde el reposo (θ = 4°, s = 0,50 m)", f"v = √(2 g sen θ s) = {f(v_teo, 4)} m/s",
+                  f"v al iniciar el frenado = {f(r.v_entrada, 4)} m/s", abs(r.v_entrada - v_teo) < 1e-9))
+    r = fisica.simular(fisica.Parametros(theta_deg=5.0, mu_ef=0.08))
+    casos.append(("Resistencia insuficiente (θ = 5°, μef = 0,08 < tan 5° = 0,0875)", "no se detiene, t_f = ∞ (rojo)",
+                  f"{r.resultado}; a = {f(r.a_frenado, 4)}", r.resultado == fisica.RES_INSUFICIENTE and math.isinf(r.t_f_teorico)))
+    r = fisica.simular(fisica.Parametros(theta_deg=5.0, mu_ef=0.15))
+    casos.append(("Longitud insuficiente (θ = 5°, μef = 0,15, v₀ = 1 m/s)", "d_f = 0,8185 m > 0,80 m (amarillo)",
+                  f"{r.resultado}; d_f teórica = {f(r.d_f_teorico, 4)}; x máx = {f(float(r.x.max()), 3)} ≤ {f(r.params.x_max, 3)}",
+                  r.resultado == fisica.RES_EXCEDE and abs(r.d_f_teorico - 0.8185) < 5e-4 and r.x.max() <= r.params.x_max + 1e-12))
+    rb = fisica.simular(fisica.Parametros(theta_deg=5.0, modelo="B", Fb=0.15))
+    casos.append(("Resistencia insuficiente, Fb constante (Fb = 0,15 N < mg sen θ = 0,299 N)", "no se detiene",
+                  f"{rb.resultado}; a = {f(rb.a_frenado, 4)}", rb.resultado == fisica.RES_INSUFICIENTE))
     r = fisica.simular(fisica.Parametros(v0=0.0))
-    casos.append(("v₀ = 0 con μ > tan θ", "permanece en reposo, d_f = 0", f"{r.resultado}; d = {r.d_frenado_real}",
+    casos.append(("v₀ = 0 con μef > tan θ", "permanece en reposo, d_f = 0", f"{r.resultado}; d = {f(r.d_frenado_real, 3)} m",
                   r.resultado == fisica.RES_DETENIDO and r.d_frenado_real == 0))
     ra1 = fisica.simular(fisica.Parametros(masa=0.2)); ra2 = fisica.simular(fisica.Parametros(masa=1.5))
     rb1 = fisica.simular(fisica.Parametros(masa=0.2, modelo="B", Fb=1.0)); rb2 = fisica.simular(fisica.Parametros(masa=1.5, modelo="B", Fb=1.0))
-    casos.append(("Masa variable · modelo A", "a no cambia", f"{f(ra1.a_frenado, 4)} vs {f(ra2.a_frenado, 4)}", abs(ra1.a_frenado - ra2.a_frenado) < 1e-12))
-    casos.append(("Masa variable · modelo B", "a cambia", f"{f(rb1.a_frenado, 4)} vs {f(rb2.a_frenado, 4)}", abs(rb1.a_frenado - rb2.a_frenado) > 0.1))
-    r = fisica.simular(fisica.Parametros(v0=2.0, mu_ef=0.25))
-    casos.append(("d_f > 0,8 m (v₀=2, μ=0,25)", "excede la zona, no atraviesa el tope",
-                  f"{r.resultado}; d_f teórico = {f(r.d_f_teorico, 3)}; x máx = {f(float(r.x.max()), 3)} ≤ {f(r.params.x_max, 3)}",
-                  r.resultado == fisica.RES_EXCEDE and r.x.max() <= r.params.x_max + 1e-12))
+    casos.append(("Masa 200 g vs 1500 g · Fb = μef·N", "a no cambia", f"{f(ra1.a_frenado, 4)} vs {f(ra2.a_frenado, 4)}",
+                  abs(ra1.a_frenado - ra2.a_frenado) < 1e-12))
+    casos.append(("Masa 200 g vs 1500 g · Fb constante = 1 N", "a cambia", f"{f(rb1.a_frenado, 4)} vs {f(rb2.a_frenado, 4)}",
+                  abs(rb1.a_frenado - rb2.a_frenado) > 0.1))
     r = fisica.simular(fisica.Parametros())
     casos.append(("Detención exacta sin movimiento inverso", "v ≥ 0 y x no decrece",
-                  f"min v = {f(float(r.v.min()), 4)}; x monótona = {bool(np.all(np.diff(r.x) >= -1e-12))}",
+                  f"min v = {f(float(r.v.min()), 4)}; x monótona = {'sí' if np.all(np.diff(r.x) >= -1e-12) else 'no'}",
                   r.v.min() >= 0 and np.all(np.diff(r.x) >= -1e-12) and r.x[-1] == r.x_detencion))
     i = np.argmin(np.abs(r.t - r.t_detencion))
-    casos.append(("Coherencia gráficas / indicadores", "x(t_det) − x_ini_fren = d_f",
+    casos.append(("Coherencia animación / gráficas / indicadores", "x(t_det) − x_inicio frenado = d_f",
                   f"{f(r.x[i] - r.params.x_ini_fren, 4)} vs {f(r.d_f_teorico, 4)}",
                   abs(r.x[i] - r.params.x_ini_fren - r.d_f_teorico) < 1e-9))
-    df_c = pd.DataFrame(casos, columns=["Caso", "Esperado", "Obtenido", "¿Correcto?"])
-    df_c["¿Correcto?"] = df_c["¿Correcto?"].map(lambda b: "✅ Sí" if b else "❌ No")
-    st.dataframe(df_c, width="stretch", hide_index=True)
-    st.caption("Las pruebas automatizadas completas están en `pruebas/test_fisica.py` (ejecutar `python -m pytest pruebas`). "
-               "El cambio de controles durante la reproducción se maneja recargando la escena 3D con el nuevo "
-               "escenario completo; nunca se mezclan muestras de dos escenarios.")
+    df_c = pd.DataFrame(casos, columns=["Caso", "Esperado (fórmula analítica)", "Obtenido (simulador)", "¿Coincide?"])
+    df_c["¿Coincide?"] = df_c["¿Coincide?"].map(lambda b: "✅ Sí" if b else "❌ No")
+    st.dataframe(df_c, width="stretch", hide_index=True, height=36 * (len(df_c) + 1) + 4)
+    st.caption("Las pruebas automáticas completas están en `pruebas/test_fisica.py` (ejecutar `python -m pytest pruebas`).")
 
 st.markdown('<p class="nota" style="text-align:center;margin-top:1.5rem">Simulador académico · Los resultados son '
             'predicciones del modelo; su validez se comprueba con la maqueta física.</p>', unsafe_allow_html=True)

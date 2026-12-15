@@ -64,9 +64,9 @@ def test_tabla_figura6_mu_040(theta, d_esperada):
 
 
 # ---------------------------------------------------------------------------
-# Ángulos 0°, 3°, 7°
+# Ángulos 0°, 3°, 4°, 5°, 7° (3°, 4° y 5° son los de la maqueta física)
 # ---------------------------------------------------------------------------
-@pytest.mark.parametrize("theta", [0.0, 3.0, 7.0])
+@pytest.mark.parametrize("theta", [0.0, 3.0, 4.0, 5.0, 7.0])
 def test_angulos_experimentales(theta):
     r = simular(Parametros(theta_deg=theta, mu_ef=0.30, v0=1.0))
     th = math.radians(theta)
@@ -353,3 +353,51 @@ def test_comparacion_denominador_cero_y_faltantes():
     assert math.isnan(res["error_d_pct"].iloc[0])
     assert res["dif_d_m"].iloc[0] == pytest.approx(0.2408, abs=1e-4)
     assert any("faltan datos" in a for a in avisos)
+
+
+# ---------------------------------------------------------------------------
+# Geometría centralizada y ángulos definitivos de la maqueta
+# ---------------------------------------------------------------------------
+def test_geometria_centralizada():
+    assert fisica.L_TOTAL == pytest.approx(1.80)
+    assert fisica.L_ACEL == pytest.approx(0.80)
+    assert fisica.L_FREN == pytest.approx(0.80)
+    assert fisica.L_SEG == pytest.approx(0.20)
+    p = Parametros()
+    assert (p.L_total, p.L_fren, p.L_seg) == (fisica.L_TOTAL, fisica.L_FREN, fisica.L_SEG)
+    assert p.L_acel == pytest.approx(fisica.L_ACEL)
+    assert p.largo_carro == fisica.LARGO_CARRO and p.espesor_tope == fisica.ESPESOR_TOPE
+    assert fisica.ANGULOS_MAQUETA == (3.0, 4.0, 5.0)
+
+
+@pytest.mark.parametrize("theta,a,t_f,d_f", [
+    (3.0, -2.4256, 0.4123, 0.2061),
+    (4.0, -2.2515, 0.4441, 0.2221),
+    (5.0, -2.0768, 0.4815, 0.2408),
+])
+def test_valores_demostracion_maqueta(theta, a, t_f, d_f):
+    """Valores de la sustentación: μef = 0,30, v0 = 1 m/s, m = 0,35 kg."""
+    r = simular(Parametros(theta_deg=theta, mu_ef=0.30, v0=1.0, masa=0.35))
+    assert r.a_frenado == pytest.approx(a, abs=5e-5)
+    assert r.t_f_teorico == pytest.approx(t_f, abs=5e-5)
+    assert r.d_frenado_real == pytest.approx(d_f, abs=5e-5)
+    assert r.resultado == fisica.RES_DETENIDO
+
+
+@pytest.mark.parametrize("theta,mu,resultado", [
+    (3.0, 0.05, fisica.RES_INSUFICIENTE),   # μef < tan 3° = 0,0524
+    (4.0, 0.06, fisica.RES_INSUFICIENTE),   # μef < tan 4° = 0,0699
+    (5.0, 0.08, fisica.RES_INSUFICIENTE),   # μef < tan 5° = 0,0875
+    (5.0, 0.15, fisica.RES_EXCEDE),         # d_f = 0,8185 m > 0,80 m
+    (4.0, 0.15, fisica.RES_DETENIDO),       # d_f = 0,6381 m
+])
+def test_estados_en_angulos_de_la_maqueta(theta, mu, resultado):
+    assert simular(Parametros(theta_deg=theta, mu_ef=mu, v0=1.0)).resultado == resultado
+
+
+def test_soltar_desde_la_parte_superior():
+    """Suelta con la cola del carrito en el extremo superior: v = √(2 g sen θ s)."""
+    p = Parametros(theta_deg=5.0, modo="reposo", s_suelta=round(fisica.L_ACEL - fisica.LARGO_CARRO / 2, 2))
+    r = simular(p)
+    assert p.validar() == []
+    assert r.v_entrada == pytest.approx(math.sqrt(2 * G * math.sin(math.radians(5.0)) * 0.71))

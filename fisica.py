@@ -46,6 +46,23 @@ from typing import Optional
 import numpy as np
 
 G = 9.81  # m/s²
+
+# ---------------------------------------------------------------------------
+# Geometría de la maqueta — ÚNICO lugar donde se definen las dimensiones.
+# Son las dimensiones de DISEÑO; cuando se confirmen las medidas definitivas del
+# montaje físico y del vehículo basta con cambiarlas aquí (la interfaz, la escena
+# 3D y las gráficas las toman de estos valores).
+# ---------------------------------------------------------------------------
+L_TOTAL = 1.80        # m · longitud total de la pista
+L_FREN = 0.80         # m · zona de frenado (tira de fricción)
+L_SEG = 0.20          # m · zona final de seguridad
+L_ACEL = L_TOTAL - L_FREN - L_SEG   # m · zona de aceleración (= 0,80 m)
+LARGO_CARRO = 0.18    # m · largo del vehículo
+ESPESOR_TOPE = 0.03   # m · bloque acolchado al final
+ANCHO_PISTA = 0.30    # m · solo para la escena 3D
+
+# Ángulos definitivos de la maqueta física (°)
+ANGULOS_MAQUETA = (3.0, 4.0, 5.0)
 EPS_V = 1e-9  # m/s: por debajo se considera velocidad nula
 EPS_A = 1e-9   # m/s²: |a| menor se considera aceleración nula
 
@@ -99,11 +116,11 @@ class Parametros:
     s_suelta: float = 0.50          # m antes de la zona de frenado (solo modo "reposo")
     t_reaccion: float = 0.0         # s (opcional, solo para d_total)
     # Geometría de la maqueta
-    L_total: float = 1.80           # longitud de la pista (m)
-    L_fren: float = 0.80            # longitud de la zona de frenado (m)
-    L_seg: float = 0.20             # zona final de seguridad (m)
-    largo_carro: float = 0.18       # m
-    espesor_tope: float = 0.03      # m (bloque acolchado al final)
+    L_total: float = L_TOTAL        # longitud de la pista (m)
+    L_fren: float = L_FREN          # longitud de la zona de frenado (m)
+    L_seg: float = L_SEG            # zona final de seguridad (m)
+    largo_carro: float = LARGO_CARRO   # m
+    espesor_tope: float = ESPESOR_TOPE  # m (bloque acolchado al final)
     g: float = G
 
     # ----- geometría derivada -----

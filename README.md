@@ -29,7 +29,7 @@ El proyecto está listo para publicarse gratis en https://share.streamlit.io des
    No ejecute los archivos desde dentro del ZIP.
 3. Abra la carpeta `SIMULADOR_FRENADO_3D` y haga **doble clic en `instalar.bat`**.
    Crea un entorno virtual `.venv`, instala las dependencias (necesita internet) y ejecuta las pruebas.
-   Al final debe ver algo como `45 passed`.
+   Al final debe ver algo como `57 passed`.
 4. Haga **doble clic en `iniciar_simulador.bat`**. Se abre el navegador en `http://localhost:8501`.
    Si no se abre solo, copie esa dirección en el navegador (Chrome, Edge o Firefox).
 5. Para cerrar el simulador, cierre la ventana negra (consola).
@@ -77,19 +77,27 @@ streamlit run app.py
 
 ## 2. Cómo usar el simulador
 
+La aplicación tiene **cuatro secciones**: Simulador · Análisis de variables · Modelo matemático · Verificación.
+
 | Zona | Contenido |
 |---|---|
-| **Panel izquierdo** | Ángulo (0–20°, botones 3°/5°/7° de la maqueta), modelo de frenado A (μef) o B (Fb con niveles B1/B2/B3 configurables), masa, longitud de la zona de frenado, condición inicial (v₀ directa **o** suelta desde el reposo), opciones avanzadas (rodadura μr, tiempo de reacción). |
-| **Centro (3D)** | Maqueta: base, pista de MDF, soporte de varillas roscadas, bisagra, guías, cinta métrica, zonas coloreadas, tira de fricción, tope acolchado, marcas de inicio / inicio de frenado / detención calculada e indicador de ángulo. Botones Iniciar, Pausar/Reanudar, Reiniciar, Simular nuevamente, barra temporal, velocidad de reproducción (0,1× a 2×), cámaras Lateral/Superior/Libre/Seguir, Mostrar/Ocultar fuerzas y etiquetas. Debajo, mini‑gráficas x(t), v(t), a(t) con marcador sincronizado (clic sobre ellas para ir a un instante). |
-| **Derecha** | Estado del experimento, aceleración, v₀, t_f, d_f, uso de la zona, fuerzas (mg, N, mg sen θ, Fb), μ equivalente, ángulo crítico y botón **Guardar escenario**. |
-| **Pestañas** | Gráficas 1–3 (Plotly), Gráficas 4–5 (d_f vs θ y vs μ/Fb) + efecto de la masa, Escenarios (tabla, % de variación, barras, exportar), Comparación experimental (tabla editable, CSV, errores, promedios, μef calibrado, exportar), Modelo y ecuaciones (desarrollo numérico del caso actual), Verificación. |
+| **Panel izquierdo** | 1) **Inclinación**: deslizador 0–20° y botones **3°, 4° y 5°** (ángulos de la maqueta); muestra la pendiente en % y el desnivel entre extremos. 2) **Coeficiente efectivo μef** (0,05–0,90) con botones Baja 0,15 · Media 0,30 · Alta 0,60 (referencias teóricas, sin calibrar). 3) **Masa** en gramos (20–2000 g), convertida a kg, con el peso en N. 4) **Condición inicial**: *Soltar desde el reposo* (distancia de liberación o «desde la parte superior»; muestra la velocidad calculada al entrar al frenado) **o** *Iniciar en la zona de frenado* (v₀). Menú plegado **Modelo avanzado de frenado**: Fb constante. |
+| **Simulador (3D)** | Maqueta con zonas de aceleración, frenado y seguridad, indicador de ángulo, vehículo y ruedas. Iniciar, Pausar/Reanudar, Reiniciar, Simular nuevamente, barra temporal, velocidad de reproducción (0,1× a 2×), cámaras Lateral/Superior/Libre/Seguir. **Mostrar fuerzas** activa el diagrama de cuerpo libre: fuerzas reales (mg, N, Fb) en trazo continuo, la descomposición de mg (mg sen θ, mg cos θ) dibujada aparte en trazo discontinuo, la resultante ΣF∥ y la aceleración (doble punta, no es fuerza), con leyenda y valores. Con la cámara **Lateral** el diagrama se amplía y sigue al vehículo. Debajo, las gráficas **posición, velocidad y aceleración vs. tiempo**, sincronizadas con la animación. |
+| **Panel derecho** | Estado (verde: se detiene; amarillo: necesita más distancia; rojo: resistencia insuficiente; gris: sin movimiento), velocidad al iniciar el frenado, aceleración, t_f, d_f (o d_f teórica necesaria), posición absoluta de detención frente a distancia de frenado, y fuerzas: peso, normal, mg sen θ, Fb y resultante. |
+| **Análisis de variables** | d_f vs. ángulo (con 3°/4°/5° marcados) y tabla 3°/4°/5°; d_f vs. μef (o vs. Fb); d_f vs. velocidad inicial (curvas para 3°, 4° y 5°); sección avanzada: efecto de la masa en los dos modelos. |
+| **Modelo matemático** | Diagrama de cuerpo libre, hipótesis, segunda ley de Newton, cinemática, relación con trabajo y energía, desarrollo numérico del caso actual. |
+| **Verificación** | Casos calculados en vivo que comparan el simulador con las fórmulas analíticas. |
 
 Controles de la cámara: arrastrar = girar · rueda = zoom · clic derecho o Shift + arrastrar = desplazar ·
 barra espaciadora = pausar/reanudar.
 
-Al cambiar cualquier parámetro, Python recalcula todo y la escena se recarga con el escenario nuevo (si
-estaba reproduciendo, vuelve a empezar desde t = 0); nunca se mezclan muestras de dos escenarios. Si cambia
-θ, la pista gira suavemente desde el ángulo anterior al nuevo.
+Al cambiar cualquier parámetro, Python recalcula todo y la escena se recarga con el escenario nuevo; nunca
+se mezclan muestras de dos escenarios. Si cambia θ, la pista gira suavemente desde el ángulo anterior.
+
+**Funciones internas conservadas pero no visibles en esta versión:** modelo de rodadura μr y tiempo de
+reacción (fijados en 0), longitud de frenado variable, comparación experimental con CSV
+(`experimental.py`), escenarios. Siguen cubiertas por las pruebas y pueden reactivarse. La versión completa
+anterior está en la rama `version-completa` del repositorio.
 
 ---
 
@@ -120,15 +128,18 @@ d_f = 0,241 m.
   velocidad; el choque no se modela.
 * x es la posición del centro del carrito (donde está el patín). d_f es una diferencia de posiciones y no
   cambia si se mide con el frente del carrito.
-* Pista total 1,80 m y zona de seguridad 0,20 m fijas; al cambiar la zona de frenado, la de aceleración
-  se ajusta: L_acel = 1,60 m − L_fren. El carrito modelo mide 0,18 m.
+* **Geometría centralizada** al inicio de `fisica.py` (dimensiones de diseño, no editables desde la
+  interfaz): `L_TOTAL = 1,80 m`, `L_FREN = 0,80 m`, `L_SEG = 0,20 m`, `L_ACEL = L_TOTAL − L_FREN − L_SEG
+  = 0,80 m`, `LARGO_CARRO = 0,18 m`, `ESPESOR_TOPE = 0,03 m`, `ANGULOS_MAQUETA = (3, 4, 5)`. Al confirmar
+  las medidas del montaje basta con cambiar esos valores.
 
-Los valores de μef "bajo/medio/alto" (0,15 / 0,30 / 0,60) y de B1/B2/B3 (0,60 / 1,00 / 1,50 N) son
-**parámetros de simulación provisionales**; deben reemplazarse por los calibrados en la maqueta.
+Los valores de μef "bajo/medio/alto" (0,15 / 0,30 / 0,60) y la Fb del modelo avanzado (1,00 N por defecto)
+son **parámetros de simulación provisionales**; no corresponden a un material real hasta calibrarlos en la
+maqueta.
 
 ---
 
-## 4. Datos experimentales (CSV)
+## 4. Datos experimentales (CSV) — *función interna, no visible en la interfaz actual*
 
 Formato (`datos/ejemplo.csv`), separador `;` o `,`, coma o punto decimal:
 
@@ -152,15 +163,15 @@ A2;1;5,0;0,350;0,95;A;0,30;;0,23;0,47;
 
 ```
 SIMULADOR_FRENADO_3D/
-├── app.py                  Interfaz Streamlit (controles, resultados, pestañas)
-├── fisica.py               Modelo matemático (fuente de verdad)
+├── app.py                  Interfaz Streamlit (4 secciones: simulador, análisis, modelo, verificación)
+├── fisica.py               Modelo matemático (fuente de verdad) y geometría de la maqueta
 ├── graficas.py             Figuras Plotly
-├── experimental.py         Lectura de CSV y comparación con ensayos
+├── experimental.py         Lectura de CSV y comparación con ensayos (conservado, no visible)
 ├── escena3d.html           Maqueta 3D (Three.js) + reproducción y mini-gráficas
 ├── static/vendor/          three.module.min.js (r160, MIT)
 ├── .streamlit/config.toml  Tema y servicio de archivos estáticos
 ├── datos/ejemplo.csv       Plantilla de formato (valores ficticios)
-├── pruebas/test_fisica.py  45 pruebas automáticas
+├── pruebas/test_fisica.py  57 pruebas automáticas
 ├── requirements.txt
 ├── instalar.bat
 └── iniciar_simulador.bat
